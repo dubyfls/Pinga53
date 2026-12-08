@@ -7,4 +7,4 @@ alert dns any any -> any any (msg:"PINGA53 ScamWall threat domain queried"; dns.
 #
 # 53000010  Oversized DNS query name — classic DNS tunneling / data-exfil
 #           indicator (data encoded into subdomain labels).
-alert dns $HOME_NET any -> any any (msg:"PINGA53 oversized DNS query name (possible tunneling)"; dns.query; pcre:"/^.{100}/"; classtype:bad-unknown; sid:53000010; rev:1; metadata:pinga53 tunneling;)
+alert dns $HOME_NET any -> any any (msg:"PINGA53 long DNS label (possible tunneling/exfil)"; dns.query; pcre:"/(?:^|\.)[a-z0-9_-]{45,}(?:\.|$)/i"; classtype:bad-unknown; sid:53000010; rev:2; metadata:pinga53 tunneling;)

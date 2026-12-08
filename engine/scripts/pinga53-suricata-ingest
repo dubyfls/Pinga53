@@ -3,28 +3,24 @@
 #
 # pinga53-suricata-ingest -- the Suricata -> ScamWall feedback path.
 #
-# Suricata (driven by the ScamWall domain dataset) writes alerts to eve.json.
-# This reads new alerts since the last run and sorts Pinga53 detections into
-# two honest lanes that the dashboard surfaces:
+# Two lanes the dashboard surfaces:
+#   activity.json  domains ScamWall ALREADY blocks that are being queried now,
+#                  with per-client attribution.
+#   review.json    behavioural candidates no feed knows -- a human reviews,
+#                  nothing auto-blocks (a local IDS signal is spoofable).
 #
-#   activity.json  domains ScamWall ALREADY blocks that are being queried on
-#                  the network right now, with per-client attribution. This is
-#                  "the block list is working, and here is who is infected".
+# The behavioural lane is NOISY by nature: a raw "long DNS name" fires on
+# long-but-legit IoT/CDN names (e.g. an Amazon Echo device id under
+# devices.a2z.com) as readily as on tunnelling. So this does NOT trust the
+# rule verdict alone -- it scores each PARENT domain on the features that
+# actually separate tunnelling/exfil from legitimate long names, and only
+# surfaces a parent whose score clears a monitor threshold. The dominant
+# signal is VOLUME: tunnelling emits many DISTINCT long subdomains under one
+# controlled domain; an IoT device repeats a handful of stable ids. Depth
+# below the registrable domain, leftmost-label length and entropy refine it.
 #
-#   review.json    domains flagged by a BEHAVIOURAL rule (e.g. oversized query
-#                  names / possible tunnelling) that NO feed knows about. These
-#                  are candidates a human reviews -- never auto-blocked. A local
-#                  IDS signal is trivially spoofable (anyone on the LAN can emit
-#                  a long DNS query), so promoting one to a block is a logged,
-#                  admin-only decision made in the dashboard; it lands on the
-#                  resolver's local deny list, NOT in ScamWall's consensus zone.
-#
-# Deliberately the behavioural lane does NOT feed ScamWall's 2-source consensus
-# merge: that guard exists to keep single, uncorroborated signals from blocking,
-# and a spoofable local observation must not be allowed to override it.
-#
-# Runs as root on a timer (reads the sealed eve.json). Outputs are group-readable
-# by the dashboard (root:scamwall 0640).
+# Runs as root on a timer (reads the sealed eve.json); outputs are group
+# readable by the dashboard (root:scamwall 0640).
 from __future__ import annotations
 import json
 import math
@@ -50,6 +46,12 @@ ACTIVITY_CAP = 200
 REVIEW_CAP   = 500
 MAX_READ = 64 * 1024 * 1024
 GROUP = "scamwall"
+
+# A parent must score at least this to be surfaced as a review candidate.
+# Below it the behaviour looks benign (few distinct subdomains, deep
+# structured service names) and is not shown -- the raw alerts still appear
+# in the IDS "recent alerts" view, so nothing is hidden outright.
+MONITOR_MIN = 25
 
 TWO_LEVEL_SUFFIX = {
     "co.uk", "org.uk", "gov.uk", "ac.uk", "com.au", "net.au", "org.au",
@@ -95,14 +97,23 @@ def _atomic_write(path, obj):
     os.replace(tmp, path)
 
 
+def _labels(domain):
+    return domain.strip(".").split(".")
+
+
 def _parent(domain):
-    labels = domain.strip(".").split(".")
+    labels = _labels(domain)
     if len(labels) <= 2:
         return ".".join(labels)
     last2 = ".".join(labels[-2:])
     if last2 in TWO_LEVEL_SUFFIX and len(labels) >= 3:
         return ".".join(labels[-3:])
     return last2
+
+
+def _depth(domain, parent):
+    # how many labels sit above the registrable parent (1 == directly under it)
+    return max(0, len(_labels(domain)) - len(_labels(parent)))
 
 
 def _entropy(label):
@@ -113,6 +124,34 @@ def _entropy(label):
         counts[ch] += 1
     n = len(label)
     return round(-sum((c / n) * math.log2(c / n) for c in counts.values()), 2)
+
+
+def _score_parent(items):
+    """Score a parent 0-100 on how much its subdomains look like tunnelling/exfil
+    rather than long-but-legit names. items: list of review entries under it."""
+    distinct = len(items)
+    lens = [it.get("ll_len", 0) for it in items]
+    ents = [it.get("entropy", 0.0) for it in items]
+    depths = [it.get("depth", 99) for it in items]
+    avg_len = sum(lens) / len(lens) if lens else 0
+    avg_ent = sum(ents) / len(ents) if ents else 0
+    min_depth = min(depths) if depths else 99
+
+    score = min(50, distinct * 5)          # VOLUME of distinct long subdomains
+    if avg_len >= 40:
+        score += 20                        # long single label (encoding payload)
+    if avg_ent >= 3.3:
+        score += 15                        # high-entropy label (encoded data)
+    if min_depth <= 1:
+        score += 20                        # payload sits right under the domain
+    if min_depth >= 4:
+        score -= 30                        # deep structured service name (IoT/CDN)
+    score = max(0, min(100, score))
+    verdict = ("likely tunneling" if score >= 60
+               else "suspicious" if score >= 30 else "low")
+    return score, verdict, {
+        "distinct": distinct, "avg_len": round(avg_len, 1),
+        "avg_entropy": round(avg_ent, 2), "min_depth": min_depth}
 
 
 def _zone_blocked(path):
@@ -222,27 +261,37 @@ def main():
                 continue
             it = rev.get(dom)
             if not it:
-                leftlabel = dom.split(".")[0]
+                ll = _labels(dom)[0]
                 it = {"domain": dom, "parent": parent, "count": 0, "clients": {},
                       "first_seen": tsec, "last_seen": tsec, "sid": sid,
-                      "msg": a.get("signature"), "entropy": _entropy(leftlabel),
-                      "len": len(dom)}
+                      "msg": a.get("signature"), "entropy": _entropy(ll),
+                      "len": len(dom), "ll_len": len(ll), "depth": _depth(dom, parent)}
                 rev[dom] = it
             it["count"] += 1
             it["clients"][src] = it["clients"].get(src, 0) + 1
             it["last_seen"] = tsec
 
-    # Enforce allow/promoted across the WHOLE carried-over set every pass,
-    # not just newly-seen alerts: a parent dismissed (or a domain promoted)
-    # out of band must leave the queue on the next run too.
     for dk in [k for k, v in rev.items()
-               if v.get('parent', _parent(k)) in allow_parents or k in promoted]:
+               if v.get("parent", _parent(k)) in allow_parents or k in promoted]:
         del rev[dk]
 
     _prune(act, now - ACTIVITY_WINDOW_S)
     _prune(rev, now - REVIEW_RETAIN_S)
 
-    def _emit(dommap, cap):
+    # ---- score each parent over its whole in-window set ----------------------
+    by_parent = defaultdict(list)
+    for d, it in rev.items():
+        by_parent[it.get("parent", _parent(d))].append(it)
+    pscore = {}
+    for p, its in by_parent.items():
+        score, verdict, feats = _score_parent(its)
+        pscore[p] = (score, verdict, feats)
+        for it in its:
+            it["score"] = score
+            it["verdict"] = verdict
+
+    # activity emit (unchanged shape)
+    def _emit_act(dommap, cap):
         items = sorted(dommap.values(), key=lambda x: x["last_seen"], reverse=True)[:cap]
         out = []
         for it in items:
@@ -253,32 +302,48 @@ def main():
             out.append(row)
         return out, {d: dommap[d] for d in list(dommap)[:cap * 2]}
 
-    act_items, act_keep = _emit(act, ACTIVITY_CAP)
-    rev_items, rev_keep = _emit(rev, REVIEW_CAP)
+    act_items, act_keep = _emit_act(act, ACTIVITY_CAP)
 
-    proll = defaultdict(lambda: {"domains": 0, "count": 0, "clients": set()})
-    for it in rev_items:
-        p = proll[it["parent"]]
-        p["domains"] += 1
-        p["count"] += it["count"]
-        for c in it["clients"]:
-            p["clients"].add(c["ip"])
-    parents = sorted(
-        ({"parent": k, "domains": v["domains"], "count": v["count"],
-          "client_count": len(v["clients"])} for k, v in proll.items()),
-        key=lambda x: x["count"], reverse=True)
+    # review emit: gate by parent score, rank by (score, recency)
+    surfaced = [it for it in rev.values()
+                if pscore.get(it.get("parent"), (0,))[0] >= MONITOR_MIN]
+    surfaced.sort(key=lambda x: (x.get("score", 0), x["last_seen"]), reverse=True)
+    rev_out = []
+    for it in surfaced[:REVIEW_CAP]:
+        clients = sorted(it["clients"].items(), key=lambda kv: kv[1], reverse=True)
+        row = dict(it)
+        row["clients"] = [{"ip": ip, "count": c} for ip, c in clients[:20]]
+        row["client_count"] = len(it["clients"])
+        rev_out.append(row)
+    rev_keep = {d: rev[d] for d in list(rev)[:REVIEW_CAP * 2]}
+
+    parents = []
+    for p, (score, verdict, feats) in pscore.items():
+        if score < MONITOR_MIN:
+            continue
+        clients = set()
+        for it in by_parent[p]:
+            clients.update(it["clients"].keys())
+        parents.append({"parent": p, "domains": feats["distinct"], "score": score,
+                        "verdict": verdict, "min_depth": feats["min_depth"],
+                        "avg_len": feats["avg_len"], "avg_entropy": feats["avg_entropy"],
+                        "client_count": len(clients)})
+    parents.sort(key=lambda x: x["score"], reverse=True)
+    suppressed = sum(1 for p, (s, _, _) in pscore.items() if s < MONITOR_MIN)
 
     _atomic_write(ACTIVITY, {
         "updated": int(now * 1000), "window_h": ACTIVITY_WINDOW_S // 3600,
         "total": len(act), "items": act_items, "_items": act_keep})
     _atomic_write(REVIEW, {
         "updated": int(now * 1000), "retain_d": REVIEW_RETAIN_S // 86400,
-        "total": len(rev), "items": rev_items, "parents": parents,
-        "_items": rev_keep})
+        "total": len(rev_out), "surfaced": len(rev_out),
+        "suppressed_parents": suppressed, "monitor_min": MONITOR_MIN,
+        "items": rev_out, "parents": parents, "_items": rev_keep})
     _atomic_write(OFFSET, new_off)
 
-    print("pinga53-suricata-ingest: events=%d activity=%d review=%d promoted_skip=%d allow_parents=%d"
-          % (len(events), len(act), len(rev), len(promoted), len(allow_parents)))
+    print("pinga53-suricata-ingest: events=%d activity=%d review_surfaced=%d "
+          "suppressed_parents=%d allow=%d" %
+          (len(events), len(act), len(rev_out), suppressed, len(allow_parents)))
     return 0
 
 

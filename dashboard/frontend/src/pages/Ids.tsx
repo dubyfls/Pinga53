@@ -27,15 +27,16 @@ type IDS = {
 };
 type Client = { ip: string; count: number };
 type ActItem = { domain: string; count: number; clients: Client[]; client_count: number; last_seen: number; msg?: string };
-type RevItem = { domain: string; parent: string; count: number; clients: Client[]; client_count: number; msg?: string; entropy?: number; len?: number };
+type RevItem = { domain: string; parent: string; count: number; clients: Client[]; client_count: number; msg?: string; entropy?: number; len?: number; score?: number; verdict?: string };
 type Activity = { items: ActItem[]; total: number; window_h?: number; waiting?: boolean; error?: string };
-type Review = { items: RevItem[]; parents: { parent: string; domains: number; count: number; client_count: number }[]; total: number; retain_d?: number; waiting?: boolean; error?: string };
+type Review = { items: RevItem[]; parents: any[]; total: number; retain_d?: number; suppressed_parents?: number; monitor_min?: number; waiting?: boolean; error?: string };
 
 const fmt = (n: number) => (n ?? 0).toLocaleString();
 const hhmmss = (t?: string) => t ? new Date(t).toISOString().slice(11, 19) : "—";
 const sevCls = (s: number) => s <= 1 ? "red" : s === 2 ? "warn" : "info";
 const sevName = (s: number) => s <= 1 ? "HIGH" : s === 2 ? "MED" : "LOW";
 const mid = (s: string, n = 54) => s.length <= n ? s : s.slice(0, n - 12) + "…" + s.slice(-10);
+const verdCls = (v?: string) => v === "likely tunneling" ? "red" : v === "suspicious" ? "warn" : "info";
 
 export default function Ids() {
   const [d, setD] = useState<IDS | null>(null);
@@ -117,7 +118,7 @@ export default function Ids() {
           <div className="stat-label">Engine</div><div className="stat-val" style={{ fontSize: 18 }}>Suricata</div>
           <div className="stat-delta" style={{ color: "var(--accent)" }}>{d?.engine_state} · {d?.mode} mode</div></div>
         <div className="stat"><span className="accent-bar" style={{ background: "var(--danger)" }} /><div className="stat-label">Threats queried live</div><div className="stat-val">{fmt(act?.total || 0)}</div><div className="stat-delta dim">blocked domains hit · {act?.window_h || 24}h</div></div>
-        <div className="stat"><span className="accent-bar" style={{ background: "var(--warn)" }} /><div className="stat-label">Awaiting review</div><div className="stat-val">{fmt(rev?.total || 0)}</div><div className="stat-delta dim">behavioural candidates</div></div>
+        <div className="stat"><span className="accent-bar" style={{ background: "var(--warn)" }} /><div className="stat-label">Awaiting review</div><div className="stat-val">{fmt(rev?.total || 0)}</div><div className="stat-delta dim">scored candidates</div></div>
         <div className="stat"><span className="accent-bar" style={{ background: "var(--info)" }} /><div className="stat-label">Alerts (window)</div><div className="stat-val">{fmt(d?.counts.total || 0)}</div><div className="stat-delta dim">{fmt(high)} high · {fmt(med)} med</div></div>
       </div>
 
@@ -149,15 +150,17 @@ export default function Ids() {
 
       {/* Review queue — behavioural candidates, human-promoted only */}
       <div className="panel">
-        <div className="panel-title"><span className="ic"><ListChecks size={13} /></span> Review queue — behavioural candidates (no feed knows these)
-          <span className="tag warn" style={{ marginLeft: "auto" }}>{revItems.length} to review</span>
+        <div className="panel-title"><span className="ic"><ListChecks size={13} /></span> Review queue — scored tunneling/exfil candidates
+          {!!(rev?.suppressed_parents) && <span className="dim" style={{ marginLeft: "auto", fontSize: 11 }}>{rev.suppressed_parents} benign parent(s) suppressed · score ≥ {rev.monitor_min ?? 25} shown</span>}
+          <span className="tag warn" style={{ marginLeft: rev?.suppressed_parents ? 10 : "auto" }}>{revItems.length} to review</span>
         </div>
         <table className="ov-tbl">
-          <thead><tr><th>Domain</th><th>Signal</th><th className="ov-num">Entropy</th><th className="ov-num">Len</th><th>Clients</th><th style={{ textAlign: "right" }}>Decision</th></tr></thead>
+          <thead><tr><th>Risk</th><th>Domain</th><th>Signal</th><th className="ov-num">Entropy</th><th className="ov-num">Len</th><th>Clients</th><th style={{ textAlign: "right" }}>Decision</th></tr></thead>
           <tbody>
             {revItems.map((v, i) => (
               <tr key={i}>
-                <td className="ov-name mono" title={v.domain} style={{ maxWidth: 300 }}>{mid(v.domain)}</td>
+                <td style={{ whiteSpace: "nowrap" }}><span className={"tag " + verdCls(v.verdict)} title={v.verdict}>{v.score ?? "—"}</span> <span className="dim" style={{ fontSize: 10 }}>{v.verdict}</span></td>
+                <td className="ov-name mono" title={v.domain} style={{ maxWidth: 260 }}>{mid(v.domain, 46)}</td>
                 <td className="dim" style={{ fontSize: 11, maxWidth: 200 }} title={v.msg}>{v.msg}</td>
                 <td className="ov-num mono">{v.entropy?.toFixed(2) ?? "—"}</td>
                 <td className="ov-num mono">{v.len ?? "—"}</td>
@@ -173,7 +176,7 @@ export default function Ids() {
                 </td>
               </tr>
             ))}
-            {!revItems.length && <tr><td colSpan={6} className="ov-empty">{rev?.waiting ? "Ingest warming up…" : "Nothing awaiting review — no unknown domains flagged."}</td></tr>}
+            {!revItems.length && <tr><td colSpan={7} className="ov-empty">{rev?.waiting ? "Ingest warming up…" : "Nothing awaiting review — no high-score tunneling candidates."}</td></tr>}
           </tbody>
         </table>
         <div className="ids-ctl-note" style={{ padding: "6px 12px" }}>Blocking adds the exact domain to the resolver's local deny list — reversible, and separate from ScamWall's feed consensus. A local IDS signal is spoofable, so nothing here is blocked automatically.</div>
