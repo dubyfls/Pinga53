@@ -47,4 +47,30 @@ def build_pihole_router(cfg, current_user, ftl, pi_client) -> APIRouter:
             out["status"] = "offline"
         return out
 
+    @r.get("/metrics")
+    async def metrics(_: str = Depends(current_user)):
+        """Full FTL metrics for the Overview dashboard: headline totals, 24h
+        time-series (48 x 30-min buckets), top domains/clients, query-type mix,
+        latency, cache-hit, and vs-1h deltas. All values are read live from
+        pihole-FTL.db -- nothing is synthesized."""
+        out = {
+            "admin_url": getattr(cfg, "pihole_admin_url", "/admin"),
+            "connected": False,
+            "ftl_available": False,
+            "status": "unknown",
+        }
+        try:
+            out["connected"] = await asyncio.to_thread(pi_client.available)
+        except Exception as e:
+            out["error"] = f"pihole api: {e}"
+        try:
+            if ftl.available():
+                out["ftl_available"] = True
+                m = await asyncio.to_thread(ftl.metrics, 1440, 48, 1800)
+                out.update(m)
+        except Exception as e:
+            out["ftl_error"] = str(e)
+        out["status"] = "ok" if (out["connected"] or out["ftl_available"]) else "offline"
+        return out
+
     return r

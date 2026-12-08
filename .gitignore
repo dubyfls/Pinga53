@@ -22,3 +22,5 @@ __pycache__/
 
 # node
 node_modules/
+
+_deploy/

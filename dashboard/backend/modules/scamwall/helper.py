@@ -25,6 +25,7 @@ _ALLOWED = (
     "mode-shadow", "mode-enforce",
     "protect-add", "protect-remove",
     "run-now",
+    "fw-status",
 )
 
 

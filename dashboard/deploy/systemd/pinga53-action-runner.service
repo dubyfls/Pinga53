@@ -1,0 +1,5 @@
+[Unit]
+Description=Pinga53 ScamWall action runner (root-side executor for dashboard requests)
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pinga53-action-runner

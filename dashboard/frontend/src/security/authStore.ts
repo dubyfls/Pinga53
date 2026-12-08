@@ -10,11 +10,11 @@ export const authStore = {
   user: () => sessionStorage.getItem(UKEY),
   isAuthed: () => !!sessionStorage.getItem(KEY),
 
-  async login(username: string, password: string, totp?: string) {
+  async login(username: string, password: string, second?: { totp?: string; recovery_code?: string }) {
     const res = await fetch("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password, totp: totp || undefined }),
+      body: JSON.stringify({ username, password, totp: second?.totp || undefined, recovery_code: second?.recovery_code || undefined }),
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));

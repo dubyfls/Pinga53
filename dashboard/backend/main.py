@@ -72,6 +72,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     from backend.api.system import build_system_router
     app.include_router(build_system_router(cfg, current_user, audit))
 
+    from backend.api.soc import build_soc_router
+    app.include_router(build_soc_router(cfg, current_user))
+
+    from backend.api.manage import build_manage_router
+    app.include_router(build_manage_router(cfg, current_user, pi_client, audit))
+
     @app.get("/api/health")
     def health():
         return {"brand": BRAND, "status": "ok"}
@@ -79,12 +85,21 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     if DIST.exists():
         app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
 
+        # index.html must never be cached: it is the only file that names the
+        # current content-hashed JS/CSS bundles, and those are replaced (old ones
+        # deleted) on every redeploy. A browser holding a stale index.html would
+        # request assets that no longer exist -> blank app. Hashed assets under
+        # /assets are immutable and may be cached indefinitely.
+        _NOCACHE = {"Cache-Control": "no-cache, no-store, must-revalidate"}
+
         @app.get("/{full_path:path}")
         def spa(full_path: str):
             target = DIST / full_path
             if full_path and target.is_file():
+                if target.suffix == ".html":
+                    return FileResponse(target, headers=_NOCACHE)
                 return FileResponse(target)
-            return FileResponse(DIST / "index.html")
+            return FileResponse(DIST / "index.html", headers=_NOCACHE)
     else:
         @app.get("/")
         def no_dist():

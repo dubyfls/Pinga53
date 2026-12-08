@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from backend.modules.scamwall.reader import ScamWallReader
 from backend.modules.scamwall.helper import run_helper, HelperError
+from backend.modules.scamwall.actions import submit_action
 from backend.security import auth as _auth
 from backend import db as _db
 from backend.db.models import User
@@ -75,20 +76,22 @@ def build_scamwall_router(cfg, current_user, audit) -> APIRouter:
         return await asyncio.to_thread(reader.feed_health)
 
     def _do(action: str, host: str | None, who: str):
-        try:
-            if host is not None:
-                out = run_helper(cfg.helper_bin, action, host,
-                                 use_sudo=cfg.use_sudo_helper)
-            else:
-                out = run_helper(cfg.helper_bin, action,
-                                 use_sudo=cfg.use_sudo_helper)
-        except HelperError as e:
+        # The dashboard runs with NoNewPrivileges and cannot sudo. Submit the
+        # action to the root-side runner via the spool and wait for its result.
+        spool = getattr(cfg, "action_spool", "/var/lib/pinga53/actions")
+        res = submit_action(spool, action, host,
+                            timeout=45.0 if action == "run-now" else 30.0)
+        if not res.get("ok"):
             audit.record("scamwall.action.fail", actor=who,
-                         data={"action": action, "host": host, "error": str(e)})
-            raise HTTPException(status_code=502, detail=str(e))
+                         data={"action": action, "host": host, "error": res.get("error")})
+            if res.get("pending"):
+                # queued but not confirmed in time (e.g. a long run-now) — report
+                # honestly as accepted rather than as a hard failure.
+                return {"ok": True, "queued": True, "output": res.get("error", "queued")}
+            raise HTTPException(status_code=502, detail=res.get("error") or "action failed")
         audit.record("scamwall.action.ok", actor=who,
                      data={"action": action, "host": host})
-        return {"ok": True, "output": out}
+        return {"ok": True, "output": res.get("output", "")}
 
     @r.post("/stop-on")
     async def stop_on(body: ActionReq, user: str = Depends(current_user)):

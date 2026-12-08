@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh Pinga53 firewall snapshot every 30s
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=30s
+AccuracySec=5s
+[Install]
+WantedBy=timers.target

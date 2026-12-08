@@ -11,6 +11,7 @@ without reintroducing a second client.
 """
 from __future__ import annotations
 import threading
+import urllib.parse
 import time
 import urllib3
 import requests
@@ -121,6 +122,27 @@ class PiholeClient:
     def run_gravity(self) -> dict:
         # gravity update can be slow; caller should background it
         return self._req("POST", "/action/gravity")
+
+    # ---- local DNS records (config: dns.hosts / dns.cnameRecords) ----
+    def list_hosts(self) -> list:
+        d = self._req("GET", "/config/dns/hosts")
+        return (((d or {}).get("config") or {}).get("dns") or {}).get("hosts", [])
+
+    def add_host(self, entry: str) -> dict:
+        return self._req("PUT", f"/config/dns/hosts/{urllib.parse.quote(entry, safe='')}")
+
+    def delete_host(self, entry: str) -> dict:
+        return self._req("DELETE", f"/config/dns/hosts/{urllib.parse.quote(entry, safe='')}")
+
+    def list_cnames(self) -> list:
+        d = self._req("GET", "/config/dns/cnameRecords")
+        return (((d or {}).get("config") or {}).get("dns") or {}).get("cnameRecords", [])
+
+    def add_cname(self, entry: str) -> dict:
+        return self._req("PUT", f"/config/dns/cnameRecords/{urllib.parse.quote(entry, safe='')}")
+
+    def delete_cname(self, entry: str) -> dict:
+        return self._req("DELETE", f"/config/dns/cnameRecords/{urllib.parse.quote(entry, safe='')}")
 
     # ---- groups & clients ----
     def list_groups(self) -> list:

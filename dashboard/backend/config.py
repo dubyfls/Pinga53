@@ -71,7 +71,7 @@ def load() -> Config:
         secret_key=secret,
         cors_origins=[o.strip() for o in (_env("CORS_ORIGINS", "") or "").split(",") if o.strip()],
         pihole_ftl_db=_env("PIHOLE_FTL_DB", "/etc/pihole/pihole-FTL.db"),
-        pihole_api=_env("PIHOLE_API", "https://127.0.0.1/api"),
+        pihole_api=_env("PIHOLE_API", "https://127.0.0.1:8443/api"),
         pihole_app_password=_env("PIHOLE_APP_PASSWORD", "") or "",
         pihole_admin_url=_env("PIHOLE_ADMIN_URL", "/admin"),
         require_mfa=_bool("REQUIRE_MFA", True),

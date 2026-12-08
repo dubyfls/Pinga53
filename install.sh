@@ -209,6 +209,7 @@ install -d -o scamwall -g scamwall -m 0750 "$STATE/records" "$STATE/cache" "$STA
 install -d -o root -g scamwall -m 0750 "$CONF" "$CONF/secrets"
 install -d -m 0755 /var/log/pinga53 /opt/pinga53/scamwall/scripts "$RPZ_DIR"
 install -m 0755 "$ENGINE/scripts/scamwall-run.sh" /usr/local/sbin/scamwall-run
+install -m 0755 "$ENGINE/scripts/scamwall-fetch-stamp" /usr/local/sbin/scamwall-fetch-stamp
 install -m 0755 "$ENGINE/scripts/pinga53-scamwall-zone-install.sh" /usr/local/sbin/
 install -m 0755 "$ENGINE/scripts/pinga53-baseline-snapshot.sh" /usr/local/sbin/
 install -m 0755 "$ENGINE/scripts/pinga53-allowlist-export.py" /opt/pinga53/scamwall/scripts/
@@ -341,11 +342,40 @@ EOF
   install -m 0644 "$DASH_SRC/deploy/systemd/pinga53-dashboard.service" "$DASH_UNIT"
   systemctl daemon-reload
 
+  # firewall snapshot: a root-owned timer dumps the live nftables ruleset to
+  # /run/pinga53/firewall.json every 30s; the (unprivileged, NoNewPrivileges)
+  # dashboard only reads that file. Keeps the Firewall view real without
+  # giving the service any runtime privilege.
+  install -m 0755 "$DASH_SRC/deploy/pinga53-fw-dump" /usr/local/sbin/pinga53-fw-dump
+  install -m 0644 "$DASH_SRC/deploy/systemd/pinga53-fw-dump.service" /etc/systemd/system/pinga53-fw-dump.service
+  install -m 0644 "$DASH_SRC/deploy/systemd/pinga53-fw-dump.timer"   /etc/systemd/system/pinga53-fw-dump.timer
+  systemctl daemon-reload
+  systemctl enable --now pinga53-fw-dump.timer >/dev/null 2>&1 || true
+
+  # ScamWall action runner: the dashboard (NoNewPrivileges) drops validated
+  # action requests into a spool it can write; this root-owned path unit runs
+  # pinga53-helper for them and writes results back. No sudo in the web process.
+  install -m 0755 "$DASH_SRC/deploy/pinga53-action-runner" /usr/local/sbin/pinga53-action-runner
+  install -m 0644 "$DASH_SRC/deploy/systemd/pinga53-action-runner.service" /etc/systemd/system/pinga53-action-runner.service
+  install -m 0644 "$DASH_SRC/deploy/systemd/pinga53-action-runner.path"    /etc/systemd/system/pinga53-action-runner.path
+  install -d -o "$DASH_USER" -g "$DASH_USER" -m 0775 /var/lib/pinga53/actions
+  systemctl daemon-reload
+  systemctl enable --now pinga53-action-runner.path >/dev/null 2>&1 || true
+
   # TLS cert (self-signed first-run)
   bash "$DASH_SRC/deploy/gen-tls-cert.sh" "$DASH_TLS" "$DASH_USER"
   if ! grep -q '^PINGA53_TLS_CERT=.' "$DASH_ENV"; then
     sed -i "s|^PINGA53_TLS_CERT=.*|PINGA53_TLS_CERT=$DASH_TLS/cert.pem|" "$DASH_ENV"
     sed -i "s|^PINGA53_TLS_KEY=.*|PINGA53_TLS_KEY=$DASH_TLS/key.pem|"   "$DASH_ENV"
+  fi
+
+  # engine (resolver) API: provision a dedicated FTL app password from the local
+  # cli_pw so the dashboard's Engine API shows REACHABLE. Main password untouched.
+  install -m 0755 "$DASH_SRC/deploy/provision-engine-api.sh" /usr/local/sbin/pinga53-provision-engine-api
+  if bash /usr/local/sbin/pinga53-provision-engine-api "$DASH_ENV" >/dev/null 2>&1; then
+    say "  engine API app password provisioned"
+  else
+    say "  engine API not auto-provisioned (set PINGA53_PIHOLE_APP_PASSWORD later)"
   fi
 
   # bootstrap the first administrator and print the one-time password.

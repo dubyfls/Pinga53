@@ -1,0 +1,5 @@
+[Unit]
+Description=Pinga53 firewall ruleset snapshot (read-only nft dump)
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pinga53-fw-dump

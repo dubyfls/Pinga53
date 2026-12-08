@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Pinga53 — forced password change on first login (or after an admin reset).
+// Rendered in the same locked shell as sign-in, step 1 of the setup rail.
 import { useState } from "react";
 import { api } from "../security/api";
 import { authStore } from "../security/authStore";
+import AuthShell, { type RailStep } from "../components/AuthShell";
+import { TriangleAlert } from "lucide-react";
+
+const STEPS: RailStep[] = [{ n: 1, label: "Password" }, { n: 2, label: "Two-factor" }];
 
 export default function ForcePassword({ onDone }: { onDone: () => void }) {
   const [cur, setCur] = useState(""); const [n1, setN1] = useState(""); const [n2, setN2] = useState("");
@@ -27,12 +32,12 @@ export default function ForcePassword({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <div className="login-wrap">
-      <div className="login-bg" />
-      <form className="login-card" onSubmit={submit}>
-        <div className="login-wordmark" role="img" aria-label="Pinga53">PINGA<b>53</b></div>
-        <div className="login-sub">STEP 1 OF 2 · SET YOUR PASSWORD</div>
-        <p className="flow-note">Signed in as <b>{authStore.user()}</b>. Replace the temporary password before continuing.</p>
+    <AuthShell crumb="PINGA53 / SET PASSWORD" title="Set Your Password" steps={STEPS} active={0} foot={false}>
+      <form onSubmit={submit}>
+        <div className="auth-head">
+          <div className="auth-eyebrow">▸ Step 1 — password</div>
+          <p className="auth-note">Signed in as <b>{authStore.user()}</b>. Replace the temporary password before continuing.</p>
+        </div>
         <label className="lf"><span>Current password</span>
           <input type="password" value={cur} onChange={e => setCur(e.target.value)} autoFocus autoComplete="current-password" /></label>
         <label className="lf"><span>New password (12+ characters)</span>
@@ -40,14 +45,14 @@ export default function ForcePassword({ onDone }: { onDone: () => void }) {
         <label className="lf"><span>Confirm new password</span>
           <input type="password" value={n2} onChange={e => setN2(e.target.value)} autoComplete="new-password" /></label>
         {needMfa && (
-          <label className="lf"><span>MFA code</span>
+          <label className="lf"><span>Authenticator code</span>
             <input value={totp} onChange={e => setTotp(e.target.value.replace(/\D/g, ""))} inputMode="numeric" placeholder="000000" maxLength={8} autoComplete="one-time-code" autoFocus /></label>
         )}
-        {mismatch && <div className="login-err">⚠ Passwords do not match.</div>}
-        {err && <div className="login-err">⚠ {err}</div>}
+        {mismatch && <div className="login-err"><TriangleAlert size={14} /> <span>Passwords do not match.</span></div>}
+        {err && !mismatch && <div className="login-err"><TriangleAlert size={14} /> <span>{err}</span></div>}
         <button className="login-btn" disabled={busy || !cur || !n1 || !n2 || (needMfa && totp.length < 6)}>{busy ? "SAVING…" : "SET PASSWORD"}</button>
         <button type="button" className="link-btn" onClick={() => { authStore.logout(); window.location.reload(); }}>Sign out</button>
       </form>
-    </div>
+    </AuthShell>
   );
 }

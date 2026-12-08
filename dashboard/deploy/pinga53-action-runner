@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# pinga53-action-runner — root-side executor for dashboard-initiated ScamWall
+# actions. The dashboard (NoNewPrivileges, cannot sudo) drops a validated
+# request file into the spool; a systemd .path unit triggers this runner, which
+# re-validates and invokes the SAME pinga53-helper the CLI uses, then writes a
+# result file the dashboard reads back. The web process never gains privilege.
+#
+# This runner re-validates action and host independently of the helper
+# (defense in depth); the helper validates again.
+import fcntl
+import glob
+import json
+import os
+import re
+import subprocess
+import time
+
+SPOOL = os.environ.get("PINGA53_ACTION_SPOOL", "/var/lib/pinga53/actions")
+HELPER = os.environ.get("PINGA53_HELPER_BIN", "/usr/local/sbin/pinga53-helper")
+
+ALLOWED = {"stop-on", "stop-off", "mode-shadow", "mode-enforce",
+           "protect-add", "protect-remove", "run-now"}
+NEEDS_HOST = {"protect-add", "protect-remove"}
+HOST_RE = re.compile(
+    r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
+STALE_S = 300
+
+
+def _write_res(path: str, obj: dict) -> None:
+    tmp = path + ".wtmp"
+    with open(tmp, "w") as f:
+        json.dump(obj, f)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def _process(req: str) -> None:
+    base = req[:-4]
+    res = base + ".res"
+    now = time.time()
+    try:
+        with open(req) as f:
+            data = json.load(f)
+    except Exception as e:
+        _write_res(res, {"ok": False, "error": f"bad request: {e}", "done_at": now})
+        _rm(req); return
+
+    action = data.get("action")
+    host = data.get("host")
+    if action not in ALLOWED:
+        _write_res(res, {"ok": False, "error": f"action not allowed: {action!r}", "done_at": now})
+        _rm(req); return
+
+    argv = [HELPER, action]
+    if action in NEEDS_HOST:
+        if not isinstance(host, str) or len(host) > 253 or not HOST_RE.match(host):
+            _write_res(res, {"ok": False, "error": "invalid host", "done_at": now})
+            _rm(req); return
+        argv.append(host)
+    elif host is not None:
+        _write_res(res, {"ok": False, "error": "host not accepted for this action", "done_at": now})
+        _rm(req); return
+
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=120,
+                           env={"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"})
+        ok = p.returncode == 0
+        _write_res(res, {
+            "ok": ok,
+            "output": (p.stdout or "").strip(),
+            "error": "" if ok else (p.stderr or p.stdout or "").strip()[:400],
+            "code": p.returncode, "done_at": time.time(),
+        })
+    except subprocess.TimeoutExpired:
+        _write_res(res, {"ok": False, "error": "helper timed out", "done_at": time.time()})
+    except Exception as e:
+        _write_res(res, {"ok": False, "error": str(e), "done_at": time.time()})
+    _rm(req)
+
+
+def _rm(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def main() -> None:
+    os.makedirs(SPOOL, exist_ok=True)
+    lock = open(os.path.join(SPOOL, ".runner.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return  # another runner is already draining the spool
+    now = time.time()
+    for r in glob.glob(os.path.join(SPOOL, "*.res")):
+        try:
+            if now - os.path.getmtime(r) > STALE_S:
+                os.unlink(r)
+        except OSError:
+            pass
+    for req in sorted(glob.glob(os.path.join(SPOOL, "*.req"))):
+        _process(req)
+
+
+if __name__ == "__main__":
+    main()

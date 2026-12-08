@@ -152,6 +152,13 @@ cmd_run_now() {
   echo "run-now: logged to $INSTALL_LOG"
 }
 
+cmd_fw_status() {
+  # Read-only: dump the live nftables ruleset as JSON for the dashboard.
+  # No state is changed; nothing from the caller is interpolated.
+  command -v nft >/dev/null 2>&1 || die "nft not installed"
+  nft -j list ruleset
+}
+
 sub=${1:-}
 shift || true
 case "$sub" in
@@ -162,9 +169,10 @@ case "$sub" in
   protect-add)     [ $# -eq 1 ] || bad "protect-add HOST";                 cmd_protect_add "$1" ;;
   protect-remove)  [ $# -eq 1 ] || bad "protect-remove HOST";              cmd_protect_remove "$1" ;;
   run-now)         [ $# -eq 0 ] || bad "run-now takes no arguments";       cmd_run_now ;;
+  fw-status)       [ $# -eq 0 ] || bad "fw-status takes no arguments";     cmd_fw_status ;;
   "" )
     printf 'usage: pinga53-helper <subcommand> [arg]\n' >&2
-    printf 'subcommands: stop-on stop-off mode-shadow mode-enforce protect-add protect-remove run-now\n' >&2
+    printf 'subcommands: stop-on stop-off mode-shadow mode-enforce protect-add protect-remove run-now fw-status\n' >&2
     exit 2 ;;
   *)
     nope "unknown subcommand: $sub" ;;

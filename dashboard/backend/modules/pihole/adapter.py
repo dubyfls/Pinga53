@@ -77,18 +77,25 @@ class FtlAdapter:
         blocked_pct = round(blocked / total * 100, 1) if total else 0.0
         cache_hit = round(cached / (cached + fwded) * 100, 1) if (cached + fwded) else 0.0
 
-        # time-series: per-bucket counts + per-bucket avg latency
-        s_since = now - buckets * bucket_s
+        # time-series: per-bucket counts + per-bucket avg latency.
+        # FTL v6 stores query_storage.timestamp as REAL (float seconds), so the
+        # bucket key MUST cast to int before multiplying. Plain
+        # (timestamp/bucket_s)*bucket_s is float division that returns the row's
+        # own timestamp, putting every row in a unique bucket -> the whole series
+        # reads as all-zero. Anchor the window on the current bucket so the
+        # newest bucket is always included and the python keys line up exactly.
+        end_idx = int(now // bucket_s)
+        start_idx = end_idx - (buckets - 1)
+        s_since = start_idx * bucket_s
         cur.execute(
-            f"SELECT (timestamp/{bucket_s})*{bucket_s} b, COUNT(*), "
+            f"SELECT CAST(timestamp/{bucket_s} AS INT)*{bucket_s} b, COUNT(*), "
             f"SUM(status IN ({inb})), "
             f"AVG(CASE WHEN reply_time>0 THEN reply_time END) "
             f"FROM query_storage WHERE timestamp>=? GROUP BY b", (s_since,))
-        rows = {r[0]: (r[1], r[2] or 0, r[3]) for r in cur.fetchall()}
+        rows = {int(r[0]): (r[1], r[2] or 0, r[3]) for r in cur.fetchall()}
         qps, blockedRate, upstreamMs = [], [], []
-        base = (s_since // bucket_s)
         for i in range(buckets):
-            b = (base + i) * bucket_s
+            b = (start_idx + i) * bucket_s
             tot, blk, lat = rows.get(b, (0, 0, None))
             ts = b * 1000
             qps.append({"t": ts, "v": tot})

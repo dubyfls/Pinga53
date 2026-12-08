@@ -1,0 +1,7 @@
+[Unit]
+Description=Watch the Pinga53 action spool and run queued ScamWall actions
+[Path]
+PathExistsGlob=/var/lib/pinga53/actions/*.req
+Unit=pinga53-action-runner.service
+[Install]
+WantedBy=paths.target

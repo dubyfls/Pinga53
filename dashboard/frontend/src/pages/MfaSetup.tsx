@@ -5,8 +5,12 @@
 import { useEffect, useState } from "react";
 import { api } from "../security/api";
 import RecoveryCodes from "../components/RecoveryCodes";
+import AuthShell, { type RailStep } from "../components/AuthShell";
+import { TriangleAlert } from "lucide-react";
 
 type Start = { secret_blocks: string; qr_svg: string; expires_at: string };
+
+const STEPS: RailStep[] = [{ n: 1, label: "Password" }, { n: 2, label: "Two-factor" }];
 
 // The server renders the QR at a fixed pixel size with no viewBox, so CSS
 // sizing clipped it (270px drawn into a 200px box: unscannable). Give it a
@@ -60,7 +64,7 @@ export function MfaEnroll({ onDone }: { onDone: () => void }) {
       <label className="lf"><span>6-digit code</span>
         <input value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ""))} inputMode="numeric"
                autoComplete="one-time-code" placeholder="000000" maxLength={6} /></label>
-      {err && <div className="login-err">⚠ {err}</div>}
+      {err && <div className="login-err"><TriangleAlert size={14} /> <span>{err}</span></div>}
       <button className="login-btn" disabled={busy || code.length !== 6 || !start}>{busy ? "CHECKING…" : "CONFIRM CODE"}</button>
     </form>
   );
@@ -68,13 +72,12 @@ export function MfaEnroll({ onDone }: { onDone: () => void }) {
 
 export default function MfaSetup({ onDone }: { onDone: () => void }) {
   return (
-    <div className="login-wrap">
-      <div className="login-bg" />
-      <div className="login-card wide">
-        <div className="login-wordmark" role="img" aria-label="Pinga53">PINGA<b>53</b></div>
-        <div className="login-sub">SET UP TWO-FACTOR SIGN-IN</div>
-        <MfaEnroll onDone={onDone} />
+    <AuthShell crumb="PINGA53 / TWO-FACTOR" title="Set Up Two-Factor" steps={STEPS} active={1} wide foot={false}>
+      <div className="auth-head">
+        <div className="auth-eyebrow">▸ Step 2 — two-factor</div>
+        <p className="auth-note">Add an authenticator app so a password alone can't sign in.</p>
       </div>
-    </div>
+      <MfaEnroll onDone={onDone} />
+    </AuthShell>
   );
 }

@@ -28,6 +28,7 @@ Group=scamwall
 # scraped-but-unparseable response leaves the previous records file in
 # place.
 ExecStart=/usr/local/bin/scamwall fetch \
+ExecStartPost=-/usr/local/sbin/scamwall-fetch-stamp
   --registry /etc/pinga53/scamwall/registry.json \
   --out-dir /var/lib/scamwall/records \
   --secrets-dir /etc/pinga53/scamwall/secrets \

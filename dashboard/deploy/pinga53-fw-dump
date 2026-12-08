@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Read-only: snapshot the live nftables ruleset as JSON for the dashboard.
+# Runs as root on a timer; the dashboard (unprivileged) only reads the file.
+set -Eeuo pipefail
+umask 022
+export PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+D=/run/pinga53
+install -d -m 0755 "$D"
+tmp=$(mktemp -p "$D" .fw.XXXXXX)
+if nft -j list ruleset >"$tmp" 2>/dev/null; then
+  chmod 0644 "$tmp"; mv -f "$tmp" "$D/firewall.json"
+else
+  rm -f "$tmp"; exit 1
+fi

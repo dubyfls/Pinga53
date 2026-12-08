@@ -5,8 +5,20 @@ import { LogOut } from "lucide-react";
 
 const TITLES: Record<string, string> = {
   overview: "Overview",
+  dns: "DNS Intelligence",
+  records: "DNS Records",
+  querylog: "Query Log",
+  blocklists: "Blocklists & Domains",
+  clients: "Clients",
   scamwall: "ScamWall",
+  firewall: "Firewall",
+  threats: "Threats",
+  ids: "IDS / IPS",
+  vpn: "VPN",
+  zones: "Zones",
+  devices: "Devices",
   audit: "Audit Log",
+  settings: "Settings",
   account: "Account",
 };
 

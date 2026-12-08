@@ -68,9 +68,16 @@ def build_router(cfg, audit, current_user) -> APIRouter:
                                  data={"remaining": recovery.remaining(s, user.id)})
                     totp_ratelimit.reset(user.username)
                 elif not body.totp:
-                    totp_ratelimit.record_failure(user.username)
-                    audit.record("auth.login.fail", actor=user.username, ip=ip, reason="bad_totp")
-                    raise HTTPException(status_code=401, detail="invalid MFA code")
+                    # First step of two-step sign-in: the password checked out but
+                    # no code was supplied yet. This is NOT a failed attempt, so it
+                    # must not count against the rate limiter — signal the client to
+                    # ask for the authenticator code.
+                    audit.record("auth.login.mfa_required", actor=user.username, ip=ip)
+                    raise HTTPException(
+                        status_code=401,
+                        detail="Authenticator code required",
+                        headers={"X-Pinga-MFA": "required"},
+                    )
                 else:
                     ok, step = auth.verify_totp_no_replay(
                         user.totp_secret, body.totp, user.last_totp_step
