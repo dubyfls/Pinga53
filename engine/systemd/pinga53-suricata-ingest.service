@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=Pinga53 Suricata->ScamWall ingest (sorts IDS alerts into activity + review)
+After=suricata.service
+Wants=suricata.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pinga53-suricata-ingest
+# Light touch on the Atom: the resolver and engine come first.
+Nice=15
+CPUWeight=15
+IOWeight=15
+MemoryMax=256M
+# Hardening: read the log, write only its own state dir.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/pinga53/ids
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

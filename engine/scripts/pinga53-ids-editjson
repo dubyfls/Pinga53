@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# pinga53-ids-editjson -- remove entries from the IDS review queue after an
+# operator decision. Called only by pinga53-helper (root). JSON surgery only;
+# the helper owns the allow/promoted text lists.
+#
+#   promote <domain>   drop that exact domain (it is now on the deny list)
+#   dismiss <parent>   drop every candidate under that parent domain
+from __future__ import annotations
+import json
+import os
+import sys
+from collections import defaultdict
+
+IDS_DIR = os.environ.get("PINGA53_IDS_DIR", "/var/lib/pinga53/ids")
+REVIEW = os.path.join(IDS_DIR, "review.json")
+GROUP = "scamwall"
+
+
+def _atomic_write(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(obj, f, separators=(",", ":"))
+    os.chmod(tmp, 0o640)
+    try:
+        import grp
+        os.chown(tmp, 0, grp.getgrnam(GROUP).gr_gid)
+    except Exception:
+        pass
+    os.replace(tmp, path)
+
+
+def _match(dom, parent, mode, arg):
+    if mode == "promote":
+        return dom == arg
+    # dismiss: the whole parent domain
+    return parent == arg or dom == arg or dom.endswith("." + arg)
+
+
+def main():
+    if len(sys.argv) != 3 or sys.argv[1] not in ("promote", "dismiss"):
+        print("usage: pinga53-ids-editjson promote|dismiss <domain>", file=sys.stderr)
+        return 2
+    mode, arg = sys.argv[1], sys.argv[2].strip(".").lower()
+    try:
+        data = json.load(open(REVIEW))
+    except FileNotFoundError:
+        print("0")
+        return 0
+    except Exception as e:
+        print("edit: cannot read review.json: %s" % e, file=sys.stderr)
+        return 1
+
+    removed = 0
+    items = []
+    for it in data.get("items", []):
+        if _match(it.get("domain", ""), it.get("parent", ""), mode, arg):
+            removed += 1
+        else:
+            items.append(it)
+    keep = {}
+    for d, it in (data.get("_items", {}) or {}).items():
+        if not _match(d, it.get("parent", ""), mode, arg):
+            keep[d] = it
+
+    proll = defaultdict(lambda: {"domains": 0, "count": 0, "clients": set()})
+    for it in items:
+        p = proll[it.get("parent", "")]
+        p["domains"] += 1
+        p["count"] += it.get("count", 0)
+        for c in it.get("clients", []):
+            p["clients"].add(c.get("ip"))
+    parents = sorted(
+        ({"parent": k, "domains": v["domains"], "count": v["count"],
+          "client_count": len(v["clients"])} for k, v in proll.items()),
+        key=lambda x: x["count"], reverse=True)
+
+    data["items"] = items
+    data["_items"] = keep
+    data["parents"] = parents
+    data["total"] = len(keep)
+    _atomic_write(REVIEW, data)
+    print(removed)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -175,6 +175,34 @@ cmd_ids_restart() {
   "$SYSTEMCTL" restart suricata && echo "ids-restart: suricata restarted"
 }
 
+# IDS review-queue decisions. The argument is a hostname (validated by the
+# action-runner and again here). These touch only the Pinga53 IDS state dir;
+# the actual block (promote) is applied by the dashboard via the resolver API
+# onto the LOCAL deny list, never ScamWall's consensus zone.
+IDS_DIR=${PINGA53_IDS_DIR:-/var/lib/pinga53/ids}
+IDS_EDITJSON=${PINGA53_IDS_EDITJSON:-/usr/local/sbin/pinga53-ids-editjson}
+
+_ids_append() {  # _ids_append <file> <value>
+  local f=$1 v=$2
+  install -d -o root -g scamwall -m 0750 "$IDS_DIR"
+  touch "$f"; chown root:scamwall "$f"; chmod 0640 "$f"
+  grep -qxF "$v" "$f" 2>/dev/null || printf '%s\n' "$v" >> "$f"
+}
+
+cmd_ids_resolve() {  # mark a candidate promoted to the deny list; drop it from review
+  validate_host "$1"
+  _ids_append "$IDS_DIR/promoted.txt" "$1"
+  local n; n=$("$IDS_EDITJSON" promote "$1" 2>/dev/null || echo 0)
+  echo "ids-resolve: $1 recorded as promoted; removed $n review entr(y/ies)"
+}
+
+cmd_ids_dismiss() {  # silence a benign parent; drop its candidates from review
+  validate_host "$1"
+  _ids_append "$IDS_DIR/ids-allow.txt" "$1"
+  local n; n=$("$IDS_EDITJSON" dismiss "$1" 2>/dev/null || echo 0)
+  echo "ids-dismiss: $1 added to IDS allow-list; removed $n review entr(y/ies)"
+}
+
 sub=${1:-}
 shift || true
 case "$sub" in
@@ -189,9 +217,11 @@ case "$sub" in
   ids-reload)      [ $# -eq 0 ] || bad "ids-reload takes no arguments";    cmd_ids_reload ;;
   ids-dataset)     [ $# -eq 0 ] || bad "ids-dataset takes no arguments";   cmd_ids_dataset ;;
   ids-restart)     [ $# -eq 0 ] || bad "ids-restart takes no arguments";   cmd_ids_restart ;;
+  ids-resolve)     [ $# -eq 1 ] || bad "ids-resolve DOMAIN";               cmd_ids_resolve "$1" ;;
+  ids-dismiss)     [ $# -eq 1 ] || bad "ids-dismiss PARENT";               cmd_ids_dismiss "$1" ;;
   "" )
     printf 'usage: pinga53-helper <subcommand> [arg]\n' >&2
-    printf 'subcommands: stop-on stop-off mode-shadow mode-enforce protect-add protect-remove run-now fw-status ids-reload ids-dataset ids-restart\n' >&2
+    printf 'subcommands: stop-on stop-off mode-shadow mode-enforce protect-add protect-remove run-now fw-status ids-reload ids-dataset ids-restart ids-resolve ids-dismiss\n' >&2
     exit 2 ;;
   *)
     nope "unknown subcommand: $sub" ;;

@@ -64,6 +64,12 @@ class BlockingReq(BaseModel):
     enabled: bool
     timer: int | None = None
 
+class IdsPromoteReq(BaseModel):
+    domain: str   # a single candidate to block locally
+
+class IdsDismissReq(BaseModel):
+    parent: str   # a benign parent domain to silence in the review queue
+
 
 def build_manage_router(cfg, current_user, pi_client, audit) -> APIRouter:
     r = APIRouter(prefix="/api/manage", tags=["manage"])
@@ -280,5 +286,40 @@ def build_manage_router(cfg, current_user, pi_client, audit) -> APIRouter:
     @r.post("/ids/restart")
     async def ids_restart(who: str = Depends(current_user)):
         return await _ids_action("ids-restart", who)
+
+    # ---- IDS review queue: promote (block) / dismiss (silence) -------------
+    # Promote adds the domain to the resolver's LOCAL deny list (exact). It is a
+    # deliberate, audited, admin-only decision: a Suricata observation is
+    # spoofable, so it never auto-blocks and never enters ScamWall's consensus
+    # zone. Dismiss silences a benign parent so it stops reappearing.
+    @r.post("/ids/review/promote")
+    async def ids_promote(body: IdsPromoteReq, who: str = Depends(current_user)):
+        _admin(who)
+        dom = body.domain.strip().lower().strip(".")
+        if not _valid_host(dom):
+            raise HTTPException(status_code=400, detail="invalid domain")
+        try:
+            await _call(pi_client.add_domain, dom, "deny", "exact",
+                        "Pinga53 IDS: promoted from Suricata review queue")
+        except Exception as e:
+            _audit("ids.promote", who, {"domain": dom, "error": str(e)}, ok=False)
+            raise HTTPException(status_code=502, detail=str(e))
+        res = await _call(submit_action, _spool, "ids-resolve", dom, 20.0)
+        _audit("ids.promote", who,
+               {"domain": dom, "runner": res.get("output", res.get("error"))})
+        return {"ok": True, "domain": dom, "blocked": True}
+
+    @r.post("/ids/review/dismiss")
+    async def ids_dismiss(body: IdsDismissReq, who: str = Depends(current_user)):
+        _admin(who)
+        parent = body.parent.strip().lower().strip(".")
+        if not _valid_host(parent):
+            raise HTTPException(status_code=400, detail="invalid parent domain")
+        res = await _call(submit_action, _spool, "ids-dismiss", parent, 20.0)
+        if not res.get("ok") and not res.get("queued"):
+            _audit("ids.dismiss", who, {"parent": parent, "error": res.get("error")}, ok=False)
+            raise HTTPException(status_code=502, detail=res.get("error") or "dismiss failed")
+        _audit("ids.dismiss", who, {"parent": parent})
+        return {"ok": True, "parent": parent}
 
     return r

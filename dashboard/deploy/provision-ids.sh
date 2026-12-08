@@ -130,4 +130,21 @@ systemctl enable --now suricata
 if getent group scamwall >/dev/null 2>&1; then
   chgrp scamwall /var/log/suricata 2>/dev/null && chmod 0750 /var/log/suricata 2>/dev/null || true
 fi
+# ---- Suricata -> ScamWall ingest (the feedback loop) --------------------------
+# Sorts Pinga53 IDS alerts into live threat activity + a human-reviewed
+# candidate queue the dashboard surfaces. Runs as root on a 5-minute timer.
+for b in pinga53-suricata-ingest pinga53-ids-editjson; do
+  install -m 0755 "$HERE/../engine/scripts/$b" /usr/local/sbin/$b 2>/dev/null \
+    || install -m 0755 "$HERE/$b" /usr/local/sbin/$b 2>/dev/null || true
+done
+install -d -o root -g scamwall -m 0750 /var/lib/pinga53/ids
+for u in pinga53-suricata-ingest.service pinga53-suricata-ingest.timer; do
+  install -m 0644 "$HERE/../engine/systemd/$u" /etc/systemd/system/$u 2>/dev/null \
+    || install -m 0644 "$HERE/$u" /etc/systemd/system/$u 2>/dev/null || true
+done
+systemctl daemon-reload
+systemctl enable --now pinga53-suricata-ingest.timer 2>/dev/null || true
+/usr/local/sbin/pinga53-suricata-ingest 2>/dev/null || true
+echo "provision-ids: Suricata->ScamWall ingest installed, timer enabled (5m)"
+
 echo "provision-ids: Suricata enabled on $IFACE, resource-capped, eve.json sealed (detect-engine build can take a few minutes on slow CPUs)"

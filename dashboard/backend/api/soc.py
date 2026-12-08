@@ -317,4 +317,30 @@ def build_soc_router(cfg, current_user) -> APIRouter:
     async def ids(_: str = Depends(current_user)):
         return await asyncio.to_thread(_ids)
 
+    # ---- IDS cross-feed: Suricata -> ScamWall (ingest-produced files) ------
+    ids_dir = getattr(cfg, "ids_dir", "/var/lib/pinga53/ids")
+
+    def _read_ids_file(name):
+        import json as _json
+        p = os.path.join(ids_dir, name)
+        try:
+            with open(p) as f:
+                d = _json.load(f)
+            d.pop("_items", None)  # internal accumulator, not for the client
+            return d
+        except FileNotFoundError:
+            return {"updated": None, "items": [], "total": 0, "waiting": True}
+        except Exception as e:
+            return {"error": str(e), "items": [], "total": 0}
+
+    @r.get("/api/net/ids/activity")
+    async def ids_activity(_: str = Depends(current_user)):
+        """Blocked domains being queried on the network now, with client attribution."""
+        return await asyncio.to_thread(_read_ids_file, "activity.json")
+
+    @r.get("/api/net/ids/review")
+    async def ids_review(_: str = Depends(current_user)):
+        """Behavioural candidates no feed knows: human reviews, never auto-blocked."""
+        return await asyncio.to_thread(_read_ids_file, "review.json")
+
     return r

@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# pinga53-suricata-ingest -- the Suricata -> ScamWall feedback path.
+#
+# Suricata (driven by the ScamWall domain dataset) writes alerts to eve.json.
+# This reads new alerts since the last run and sorts Pinga53 detections into
+# two honest lanes that the dashboard surfaces:
+#
+#   activity.json  domains ScamWall ALREADY blocks that are being queried on
+#                  the network right now, with per-client attribution. This is
+#                  "the block list is working, and here is who is infected".
+#
+#   review.json    domains flagged by a BEHAVIOURAL rule (e.g. oversized query
+#                  names / possible tunnelling) that NO feed knows about. These
+#                  are candidates a human reviews -- never auto-blocked. A local
+#                  IDS signal is trivially spoofable (anyone on the LAN can emit
+#                  a long DNS query), so promoting one to a block is a logged,
+#                  admin-only decision made in the dashboard; it lands on the
+#                  resolver's local deny list, NOT in ScamWall's consensus zone.
+#
+# Deliberately the behavioural lane does NOT feed ScamWall's 2-source consensus
+# merge: that guard exists to keep single, uncorroborated signals from blocking,
+# and a spoofable local observation must not be allowed to override it.
+#
+# Runs as root on a timer (reads the sealed eve.json). Outputs are group-readable
+# by the dashboard (root:scamwall 0640).
+from __future__ import annotations
+import json
+import math
+import os
+import sys
+import time
+from collections import defaultdict
+
+EVE        = os.environ.get("PINGA53_IDS_EVE", "/var/log/suricata/eve.json")
+IDS_DIR    = os.environ.get("PINGA53_IDS_DIR", "/var/lib/pinga53/ids")
+ZONE       = os.environ.get("PINGA53_ZONE", "/var/lib/scamwall/out/scamwall.zone")
+OFFSET     = os.path.join(IDS_DIR, "offset.json")
+ACTIVITY   = os.path.join(IDS_DIR, "activity.json")
+REVIEW     = os.path.join(IDS_DIR, "review.json")
+ALLOW_FILE = os.path.join(IDS_DIR, "ids-allow.txt")
+PROMO_FILE = os.path.join(IDS_DIR, "promoted.txt")
+
+SID_LO, SID_HI = 53000000, 53999999
+SID_BLOCKED_HIT = 53000001
+ACTIVITY_WINDOW_S = 24 * 3600
+REVIEW_RETAIN_S   = 14 * 24 * 3600
+ACTIVITY_CAP = 200
+REVIEW_CAP   = 500
+MAX_READ = 64 * 1024 * 1024
+GROUP = "scamwall"
+
+TWO_LEVEL_SUFFIX = {
+    "co.uk", "org.uk", "gov.uk", "ac.uk", "com.au", "net.au", "org.au",
+    "co.nz", "co.jp", "co.za", "com.br", "com.mx", "co.in", "co.kr",
+}
+
+
+def _now():
+    return time.time()
+
+
+def _load_json(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def _load_set(path):
+    s = set()
+    try:
+        with open(path) as f:
+            for line in f:
+                line = line.strip().lower()
+                if line and not line.startswith("#"):
+                    s.add(line)
+    except Exception:
+        pass
+    return s
+
+
+def _atomic_write(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(obj, f, separators=(",", ":"))
+    os.chmod(tmp, 0o640)
+    try:
+        import grp
+        os.chown(tmp, 0, grp.getgrnam(GROUP).gr_gid)
+    except Exception:
+        pass
+    os.replace(tmp, path)
+
+
+def _parent(domain):
+    labels = domain.strip(".").split(".")
+    if len(labels) <= 2:
+        return ".".join(labels)
+    last2 = ".".join(labels[-2:])
+    if last2 in TWO_LEVEL_SUFFIX and len(labels) >= 3:
+        return ".".join(labels[-3:])
+    return last2
+
+
+def _entropy(label):
+    if not label:
+        return 0.0
+    counts = defaultdict(int)
+    for ch in label:
+        counts[ch] += 1
+    n = len(label)
+    return round(-sum((c / n) * math.log2(c / n) for c in counts.values()), 2)
+
+
+def _zone_blocked(path):
+    blocked = set()
+    try:
+        with open(path) as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith(";") or line.startswith("$"):
+                    continue
+                tok = line.split()[0].strip(".").lower()
+                if tok and not tok.endswith("rpz") and "." in tok:
+                    blocked.add(tok)
+    except Exception:
+        pass
+    return blocked
+
+
+def _query_name(ev):
+    dns = ev.get("dns") or {}
+    q = dns.get("rrname")
+    if not q and isinstance(dns.get("query"), list) and dns["query"]:
+        q = dns["query"][0].get("rrname")
+    return (q or "").strip(".").lower()
+
+
+def _read_new_lines():
+    st = _load_json(OFFSET, {})
+    try:
+        sb = os.stat(EVE)
+    except FileNotFoundError:
+        return [], st
+    ino, size = sb.st_ino, sb.st_size
+    off = st.get("offset", 0) if st.get("inode") == ino else 0
+    if off > size:
+        off = 0
+    if size - off > MAX_READ:
+        off = size - MAX_READ
+    lines = []
+    with open(EVE, "rb") as f:
+        f.seek(off)
+        data = f.read()
+        new_off = off + len(data)
+    for raw in data.split(b"\n"):
+        if b'"alert"' not in raw:
+            continue
+        try:
+            lines.append(json.loads(raw.decode("utf-8", "replace")))
+        except Exception:
+            continue
+    return lines, {"inode": ino, "offset": new_off, "at": _now()}
+
+
+def _prune(items, horizon):
+    for k in [k for k, v in items.items() if v.get("last_seen", 0) < horizon]:
+        del items[k]
+
+
+def main():
+    os.makedirs(IDS_DIR, exist_ok=True)
+    try:
+        import grp
+        os.chown(IDS_DIR, 0, grp.getgrnam(GROUP).gr_gid)
+        os.chmod(IDS_DIR, 0o750)
+    except Exception:
+        pass
+
+    allow_parents = _load_set(ALLOW_FILE)
+    promoted = _load_set(PROMO_FILE)
+    blocked = _zone_blocked(ZONE)
+
+    events, new_off = _read_new_lines()
+    now = _now()
+
+    act = _load_json(ACTIVITY, {}).get("_items", {})
+    rev = _load_json(REVIEW, {}).get("_items", {})
+    if not isinstance(act, dict):
+        act = {}
+    if not isinstance(rev, dict):
+        rev = {}
+
+    for ev in events:
+        if ev.get("event_type") != "alert":
+            continue
+        a = ev.get("alert") or {}
+        sid = a.get("signature_id")
+        if not isinstance(sid, int) or not (SID_LO <= sid <= SID_HI):
+            continue
+        dom = _query_name(ev)
+        if not dom or "." not in dom:
+            continue
+        src = ev.get("src_ip") or "?"
+        tsec = now
+        if sid == SID_BLOCKED_HIT or dom in blocked:
+            it = act.get(dom)
+            if not it:
+                it = {"domain": dom, "count": 0, "clients": {},
+                      "first_seen": tsec, "last_seen": tsec,
+                      "sid": sid, "msg": a.get("signature")}
+                act[dom] = it
+            it["count"] += 1
+            it["clients"][src] = it["clients"].get(src, 0) + 1
+            it["last_seen"] = tsec
+        else:
+            parent = _parent(dom)
+            if parent in allow_parents or dom in promoted:
+                continue
+            it = rev.get(dom)
+            if not it:
+                leftlabel = dom.split(".")[0]
+                it = {"domain": dom, "parent": parent, "count": 0, "clients": {},
+                      "first_seen": tsec, "last_seen": tsec, "sid": sid,
+                      "msg": a.get("signature"), "entropy": _entropy(leftlabel),
+                      "len": len(dom)}
+                rev[dom] = it
+            it["count"] += 1
+            it["clients"][src] = it["clients"].get(src, 0) + 1
+            it["last_seen"] = tsec
+
+    # Enforce allow/promoted across the WHOLE carried-over set every pass,
+    # not just newly-seen alerts: a parent dismissed (or a domain promoted)
+    # out of band must leave the queue on the next run too.
+    for dk in [k for k, v in rev.items()
+               if v.get('parent', _parent(k)) in allow_parents or k in promoted]:
+        del rev[dk]
+
+    _prune(act, now - ACTIVITY_WINDOW_S)
+    _prune(rev, now - REVIEW_RETAIN_S)
+
+    def _emit(dommap, cap):
+        items = sorted(dommap.values(), key=lambda x: x["last_seen"], reverse=True)[:cap]
+        out = []
+        for it in items:
+            clients = sorted(it["clients"].items(), key=lambda kv: kv[1], reverse=True)
+            row = dict(it)
+            row["clients"] = [{"ip": ip, "count": c} for ip, c in clients[:20]]
+            row["client_count"] = len(it["clients"])
+            out.append(row)
+        return out, {d: dommap[d] for d in list(dommap)[:cap * 2]}
+
+    act_items, act_keep = _emit(act, ACTIVITY_CAP)
+    rev_items, rev_keep = _emit(rev, REVIEW_CAP)
+
+    proll = defaultdict(lambda: {"domains": 0, "count": 0, "clients": set()})
+    for it in rev_items:
+        p = proll[it["parent"]]
+        p["domains"] += 1
+        p["count"] += it["count"]
+        for c in it["clients"]:
+            p["clients"].add(c["ip"])
+    parents = sorted(
+        ({"parent": k, "domains": v["domains"], "count": v["count"],
+          "client_count": len(v["clients"])} for k, v in proll.items()),
+        key=lambda x: x["count"], reverse=True)
+
+    _atomic_write(ACTIVITY, {
+        "updated": int(now * 1000), "window_h": ACTIVITY_WINDOW_S // 3600,
+        "total": len(act), "items": act_items, "_items": act_keep})
+    _atomic_write(REVIEW, {
+        "updated": int(now * 1000), "retain_d": REVIEW_RETAIN_S // 86400,
+        "total": len(rev), "items": rev_items, "parents": parents,
+        "_items": rev_keep})
+    _atomic_write(OFFSET, new_off)
+
+    print("pinga53-suricata-ingest: events=%d activity=%d review=%d promoted_skip=%d allow_parents=%d"
+          % (len(events), len(act), len(rev), len(promoted), len(allow_parents)))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:
+        print("pinga53-suricata-ingest: FATAL %s" % e, file=sys.stderr)
+        sys.exit(1)
