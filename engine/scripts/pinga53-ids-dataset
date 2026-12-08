@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+# Build Suricata string datasets from ScamWall's enforced RPZ zones so the IDS
+# can flag (and attribute to a client) any device that queries a known
+# scam/malware domain. Values are base64(domain), as Suricata string datasets
+# require. Triggers a live rule reload so updates apply without dropping capture.
+import base64, glob, os, re, subprocess, sys
+OUT = "/var/lib/suricata/datasets/scamwall-domains.lst"
+ZONES = ["/etc/unbound/rpz/scamwall.zone", "/etc/unbound/rpz/urlhaus.zone"]
+dom_re = re.compile(r"^([a-z0-9_-]+(?:\.[a-z0-9_-]+)+)\b", re.I)
+seen = set()
+for z in ZONES:
+    try:
+        for line in open(z, errors="replace"):
+            s = line.strip()
+            if not s or s[0] in ";$@":
+                continue
+            m = dom_re.match(s)
+            if m:
+                d = m.group(1).rstrip(".").lower()
+                if "." in d and "soa" not in s.lower()[:40]:
+                    seen.add(d)
+    except OSError:
+        pass
+tmp = OUT + ".tmp"
+with open(tmp, "w") as f:
+    for d in sorted(seen):
+        f.write(base64.b64encode(d.encode()).decode() + "\n")
+os.replace(tmp, OUT)
+os.chmod(OUT, 0o644)
+print(f"pinga53-ids-dataset: {len(seen)} domains -> {OUT}")
+# live reload (rebuilds detect engine in background, keeps capturing)
+if "--reload" in sys.argv:
+    for sock in ("/var/run/suricata-command.socket", "/run/suricata-command.socket"):
+        if os.path.exists(sock):
+            subprocess.run(["suricatasc", "-c", "reload-rules", sock], capture_output=True)
+            break

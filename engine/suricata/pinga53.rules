@@ -1,0 +1,10 @@
+# Pinga53 custom IDS rules — SID range 53000000+
+#
+# 53000001  A device on the network queried a domain ScamWall blocks. ScamWall
+#           denies the answer via RPZ; this alert attributes the attempt to the
+#           client that made it. The dataset is rebuilt from the RPZ zones.
+alert dns any any -> any any (msg:"PINGA53 ScamWall threat domain queried"; dns.query; dataset:isset,scamwall-domains,type string,load /var/lib/suricata/datasets/scamwall-domains.lst; classtype:bad-unknown; sid:53000001; rev:1; metadata:pinga53 scamwall;)
+#
+# 53000010  Oversized DNS query name — classic DNS tunneling / data-exfil
+#           indicator (data encoded into subdomain labels).
+alert dns $HOME_NET any -> any any (msg:"PINGA53 oversized DNS query name (possible tunneling)"; dns.query; pcre:"/^.{100}/"; classtype:bad-unknown; sid:53000010; rev:1; metadata:pinga53 tunneling;)
