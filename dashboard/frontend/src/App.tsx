@@ -12,6 +12,7 @@ import MfaSetup from "./pages/MfaSetup";
 import AccountPage from "./pages/Account";
 import DnsIntel from "./pages/DnsIntel";
 import DnsRecords from "./pages/DnsRecords";
+import Ids from "./pages/Ids";
 import QueryLog from "./pages/QueryLog";
 import Blocklists from "./pages/Blocklists";
 import Clients from "./pages/Clients";
@@ -76,9 +77,7 @@ export default function App() {
           : view === "threats"    ? <Threats />
           : view === "zones"      ? <Zones />
           : view === "devices"    ? <Devices />
-          : view === "ids"        ? <NotConnected unit="suricata" title="IDS / IPS"
-                                       blurb="Intrusion detection and prevention. When a Suricata (or equivalent) sensor is installed and pointed at this console, live alerts, signatures, and flow records appear here."
-                                       capabilities={["Signature + anomaly alerts", "Flow / session records", "Per-rule hit counts", "Drop vs. alert mode"]} />
+          : view === "ids"        ? <Ids />
           : view === "vpn"        ? <NotConnected unit="wg-quick@wg0" title="VPN"
                                        blurb="WireGuard tunnel overview. Once a WireGuard interface is configured, peers, handshakes, and transfer counters surface here."
                                        capabilities={["Peer list + last handshake", "Rx / Tx per peer", "Allowed IPs / routes", "Endpoint reachability"]} />

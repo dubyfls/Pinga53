@@ -258,4 +258,63 @@ def build_soc_router(cfg, current_user) -> APIRouter:
     async def firewall(_: str = Depends(current_user)):
         return await asyncio.to_thread(_firewall)
 
+    # ---- Net: IDS / IPS (Suricata eve.json) -------------------------------
+    ids_eve = getattr(cfg, "ids_eve", "/var/log/suricata/eve.json")
+
+    def _ids():
+        import json as _json
+        out = {"available": False, "mode": "alert", "engine_state": "unknown",
+               "alerts": [], "counts": {"total": 0, "by_severity": {}, "by_category": {}}}
+        try:
+            p = subprocess.run(["systemctl", "is-active", "suricata"],
+                               capture_output=True, text=True, timeout=5)
+            out["engine_state"] = (p.stdout or p.stderr).strip()
+        except Exception:
+            pass
+        if not os.path.exists(ids_eve):
+            return out
+        try:
+            sz = os.path.getsize(ids_eve)
+            with open(ids_eve, "rb") as f:
+                if sz > 2_000_000:
+                    f.seek(sz - 2_000_000)
+                data = f.read().decode("utf-8", "replace")
+            out["updated"] = int(os.stat(ids_eve).st_mtime * 1000)
+        except Exception as e:
+            out["error"] = str(e)
+            return out
+        alerts, sev, cat = [], {}, {}
+        for line in data.splitlines():
+            if '"alert"' not in line:
+                continue
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                ev = _json.loads(line)
+            except Exception:
+                continue
+            if ev.get("event_type") != "alert":
+                continue
+            a = ev.get("alert", {})
+            s = a.get("severity")
+            alerts.append({
+                "t": ev.get("timestamp"), "src_ip": ev.get("src_ip"), "src_port": ev.get("src_port"),
+                "dest_ip": ev.get("dest_ip"), "dest_port": ev.get("dest_port"), "proto": ev.get("proto"),
+                "signature": a.get("signature"), "category": a.get("category"),
+                "severity": s, "sid": a.get("signature_id"), "action": a.get("action"),
+            })
+            sev[str(s)] = sev.get(str(s), 0) + 1
+            c = a.get("category") or "uncategorized"
+            cat[c] = cat.get(c, 0) + 1
+        alerts.reverse()
+        out["available"] = out.get("engine_state") == "active"
+        out["alerts"] = alerts[:120]
+        out["counts"] = {"total": len(alerts), "by_severity": sev, "by_category": cat}
+        return out
+
+    @r.get("/api/net/ids")
+    async def ids(_: str = Depends(current_user)):
+        return await asyncio.to_thread(_ids)
+
     return r
