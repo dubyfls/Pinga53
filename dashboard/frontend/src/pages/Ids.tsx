@@ -3,7 +3,7 @@
 // and the recent-alert stream (src -> dest, signature, category).
 import { useEffect, useState } from "react";
 import { api } from "../security/api";
-import { Radar, TriangleAlert, CircleSlash } from "lucide-react";
+import { Radar, TriangleAlert, CircleSlash, RefreshCw, Database, RotateCw, Check } from "lucide-react";
 
 type Alert = {
   t: string; src_ip: string; src_port?: number; dest_ip: string; dest_port?: number;
@@ -23,10 +23,18 @@ const sevName = (s: number) => s <= 1 ? "HIGH" : s === 2 ? "MED" : "LOW";
 export default function Ids() {
   const [d, setD] = useState<IDS | null>(null);
   const [err, setErr] = useState("");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState("");
   useEffect(() => {
     const load = () => api<IDS>("/api/net/ids").then(x => { setD(x); setErr(""); }).catch(e => setErr(String(e?.message || e)));
     load(); const t = setInterval(load, 10000); return () => clearInterval(t);
   }, []);
+
+  async function ctl(path: string, label: string) {
+    setBusy(path); setErr(""); setMsg("");
+    try { const r = await api<{ output?: string }>("/api/manage/ids/" + path, { method: "POST", body: "{}" }); setMsg(r.output || (label + " triggered")); }
+    catch (e: any) { setErr(String(e?.message || e)); } finally { setBusy(""); }
+  }
 
   if (!d && !err) return <div className="ov-empty" style={{ margin: 24 }}>Loading IDS…</div>;
 
@@ -59,6 +67,24 @@ export default function Ids() {
         <div className="stat"><span className="accent-bar" style={{ background: "var(--info)" }} /><div className="stat-label">Alerts (window)</div><div className="stat-val">{fmt(d?.counts.total || 0)}</div></div>
         <div className="stat"><span className="accent-bar" style={{ background: "var(--danger)" }} /><div className="stat-label">High severity</div><div className="stat-val">{fmt(high)}</div></div>
         <div className="stat"><span className="accent-bar" style={{ background: "var(--warn)" }} /><div className="stat-label">Medium severity</div><div className="stat-val">{fmt(med)}</div></div>
+      </div>
+
+      <div className="panel ids-ctl">
+        <div className="panel-title"><span className="ic"><Radar size={13} /></span> Engine controls
+          {msg && <span className="ids-msg"><Check size={12} /> {msg}</span>}
+        </div>
+        <div className="ids-ctl-row">
+          <button className="mg-btn ghost" disabled={!!busy} onClick={() => ctl("dataset", "ScamWall dataset rebuild")}>
+            <Database size={13} /> Rebuild ScamWall dataset
+          </button>
+          <button className="mg-btn ghost" disabled={!!busy} onClick={() => ctl("reload", "Rule reload")}>
+            <RefreshCw size={13} /> Reload rules
+          </button>
+          <button className="mg-btn ghost" disabled={!!busy} onClick={() => ctl("restart", "Engine restart")}>
+            <RotateCw size={13} /> Restart engine
+          </button>
+          <span className="ids-ctl-note">Rebuilds run in the background (~minutes on modest hardware); the engine keeps inspecting throughout.</span>
+        </div>
       </div>
 
       <div className="grid ov-row2">

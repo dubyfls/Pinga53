@@ -159,6 +159,22 @@ cmd_fw_status() {
   nft -j list ruleset
 }
 
+cmd_ids_reload() {
+  command -v suricatasc >/dev/null 2>&1 || die "suricatasc not installed"
+  setsid bash -c '"'"'suricatasc -c "reload-rules" /var/run/suricata-command.socket'"'"' </dev/null >/dev/null 2>&1 &
+  echo "ids-reload: rule reload triggered (engine rebuilds in the background)"
+}
+
+cmd_ids_dataset() {
+  [ -x /usr/local/sbin/pinga53-ids-dataset ] || die "pinga53-ids-dataset not installed"
+  setsid /usr/local/sbin/pinga53-ids-dataset --reload </dev/null >/dev/null 2>&1 &
+  echo "ids-dataset: ScamWall dataset rebuild + reload triggered"
+}
+
+cmd_ids_restart() {
+  "$SYSTEMCTL" restart suricata && echo "ids-restart: suricata restarted"
+}
+
 sub=${1:-}
 shift || true
 case "$sub" in
@@ -170,9 +186,12 @@ case "$sub" in
   protect-remove)  [ $# -eq 1 ] || bad "protect-remove HOST";              cmd_protect_remove "$1" ;;
   run-now)         [ $# -eq 0 ] || bad "run-now takes no arguments";       cmd_run_now ;;
   fw-status)       [ $# -eq 0 ] || bad "fw-status takes no arguments";     cmd_fw_status ;;
+  ids-reload)      [ $# -eq 0 ] || bad "ids-reload takes no arguments";    cmd_ids_reload ;;
+  ids-dataset)     [ $# -eq 0 ] || bad "ids-dataset takes no arguments";   cmd_ids_dataset ;;
+  ids-restart)     [ $# -eq 0 ] || bad "ids-restart takes no arguments";   cmd_ids_restart ;;
   "" )
     printf 'usage: pinga53-helper <subcommand> [arg]\n' >&2
-    printf 'subcommands: stop-on stop-off mode-shadow mode-enforce protect-add protect-remove run-now fw-status\n' >&2
+    printf 'subcommands: stop-on stop-off mode-shadow mode-enforce protect-add protect-remove run-now fw-status ids-reload ids-dataset ids-restart\n' >&2
     exit 2 ;;
   *)
     nope "unknown subcommand: $sub" ;;

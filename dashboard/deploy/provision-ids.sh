@@ -108,6 +108,26 @@ ExecStart=/usr/bin/suricata -D --af-packet=$IFACE -c /etc/suricata/suricata.yaml
 Restart=on-failure
 RestartSec=10
 EOF
+# ---- Pinga53 seal: keep the IDS from ever starving the resolver ----
+# Resource caps: a Suricata blowup is confined to its cgroup (OOM-kills only
+# Suricata, never FTL/Unbound), and it yields CPU to DNS.
+install -D -m 0644 "$HERE/../engine/suricata/pinga53-caps.conf" \
+  /etc/systemd/system/suricata.service.d/pinga53-caps.conf 2>/dev/null \
+  || install -D -m 0644 "$HERE/pinga53-caps.conf" \
+       /etc/systemd/system/suricata.service.d/pinga53-caps.conf 2>/dev/null || true
+# enable the command socket so dashboard controls can reload without a restart
+python3 - "$Y" <<'PY'
+import sys,re
+p=sys.argv[1]; s=open(p).read()
+s=re.sub(r'(?ms)^unix-command:\s*\n\s*enabled:\s*\w+','unix-command:\n  enabled: yes',s,count=1)
+open(p,"w").write(s)
+PY
 systemctl daemon-reload
 systemctl enable --now suricata
-echo "provision-ids: Suricata enabled on $IFACE (detect-engine build can take a few minutes on slow CPUs)"
+
+# Seal eve.json so only root and the dashboard's group can read it (the install
+# puts the dashboard user in the 'scamwall' group).
+if getent group scamwall >/dev/null 2>&1; then
+  chgrp scamwall /var/log/suricata 2>/dev/null && chmod 0750 /var/log/suricata 2>/dev/null || true
+fi
+echo "provision-ids: Suricata enabled on $IFACE, resource-capped, eve.json sealed (detect-engine build can take a few minutes on slow CPUs)"

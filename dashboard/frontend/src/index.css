@@ -440,3 +440,8 @@ table.t tr:hover td { background: var(--panel-2); color: var(--text); }
   font-size: 11px; cursor: pointer; font-family: var(--mono); }
 .mg-toggle:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 .mg-toggle:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ===== IDS engine controls ===== */
+.ids-ctl-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 2px; }
+.ids-ctl-note { font-size: 11px; color: var(--text-mute); flex: 1; min-width: 200px; }
+.ids-msg { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: 11px; text-transform: none; letter-spacing: 0; }

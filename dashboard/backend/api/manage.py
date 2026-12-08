@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from backend.api.admin import _is_admin
+from backend.modules.scamwall.actions import submit_action
 
 _HOST_RE = re.compile(
     r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$", re.I)
@@ -255,5 +256,29 @@ def build_manage_router(cfg, current_user, pi_client, audit) -> APIRouter:
             raise HTTPException(status_code=502, detail=str(e))
         _audit("blocking", who, {"enabled": body.enabled, "timer": body.timer})
         return {"ok": True, **(out or {})}
+
+    # ---------- IDS / IPS controls (Suricata, via the root action runner) ----------
+    _spool = getattr(cfg, "action_spool", "/var/lib/pinga53/actions")
+
+    async def _ids_action(action: str, who: str):
+        _admin(who)
+        res = await _call(submit_action, _spool, action, None, 20.0)
+        if not res.get("ok") and not res.get("queued"):
+            _audit(action, who, {"error": res.get("error")}, ok=False)
+            raise HTTPException(status_code=502, detail=res.get("error") or "action failed")
+        _audit(action, who)
+        return {"ok": True, "output": res.get("output", res.get("error", "triggered"))}
+
+    @r.post("/ids/reload")
+    async def ids_reload(who: str = Depends(current_user)):
+        return await _ids_action("ids-reload", who)
+
+    @r.post("/ids/dataset")
+    async def ids_dataset(who: str = Depends(current_user)):
+        return await _ids_action("ids-dataset", who)
+
+    @r.post("/ids/restart")
+    async def ids_restart(who: str = Depends(current_user)):
+        return await _ids_action("ids-restart", who)
 
     return r

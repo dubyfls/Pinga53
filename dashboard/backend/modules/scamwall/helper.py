@@ -26,6 +26,7 @@ _ALLOWED = (
     "protect-add", "protect-remove",
     "run-now",
     "fw-status",
+    "ids-reload", "ids-dataset", "ids-restart",
 )
 
 
