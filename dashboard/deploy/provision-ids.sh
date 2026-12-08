@@ -67,6 +67,38 @@ if [ -f "$R" ]; then
 fi
 [ -f /var/lib/suricata/rules/local.rules ] || echo '# Pinga53 local IDS rules — add custom rules here' > /var/lib/suricata/rules/local.rules
 
+# ---- Pinga53 customization: ScamWall threat intel + branded rules ----
+# Branded rule pack (SID 53000000+): the ScamWall dataset rule attributes a
+# scam/malware-domain lookup to the client that made it; plus DNS-tunneling.
+HERE="$(cd "$(dirname "$0")" && pwd)"
+install -D -m 0644 "$HERE/../engine/suricata/pinga53.rules" /var/lib/suricata/rules/pinga53.rules 2>/dev/null \
+  || install -D -m 0644 "$HERE/pinga53.rules" /var/lib/suricata/rules/pinga53.rules 2>/dev/null || true
+grep -q 'pinga53.rules' "$Y" || sed -i 's/^  - suricata.rules/  - suricata.rules\n  - pinga53.rules/' "$Y"
+# dataset generator (ScamWall RPZ zones -> base64 Suricata string dataset) + refresh hook
+install -d -m 0755 /var/lib/suricata/datasets
+install -m 0755 "$HERE/../engine/scripts/pinga53-ids-dataset" /usr/local/sbin/pinga53-ids-dataset 2>/dev/null \
+  || install -m 0755 "$HERE/pinga53-ids-dataset" /usr/local/sbin/pinga53-ids-dataset 2>/dev/null || true
+[ -x /usr/local/sbin/pinga53-ids-dataset ] && /usr/local/sbin/pinga53-ids-dataset || true
+# enable the command socket so dataset refreshes reload rules without a restart
+python3 - "$Y" <<'PY'
+import sys,re
+p=sys.argv[1]; s=open(p).read()
+s=re.sub(r'(?ms)^unix-command:\s*\n\s*enabled:\s*\w+','unix-command:\n  enabled: yes',s,count=1)
+open(p,"w").write(s)
+PY
+# rebuild + reload the ScamWall dataset whenever ScamWall installs a new zone
+ZU=/etc/systemd/system/pinga53-scamwall-zone-install.service
+if [ -f "$ZU" ] && ! grep -q 'pinga53-ids-dataset' "$ZU"; then
+  python3 - "$ZU" <<'PY'
+import sys
+p=sys.argv[1]; lines=open(p).read().splitlines(); done=False
+for i in range(len(lines)-1,-1,-1):
+    if lines[i].startswith("ExecStart=") and not done:
+        lines.insert(i+1,"ExecStartPost=-/usr/local/sbin/pinga53-ids-dataset --reload"); done=True; break
+open(p,"w").write("\n".join(lines)+"\n")
+PY
+fi
+
 # force the interface via a systemd override (passive af-packet, this IFACE only)
 mkdir -p /etc/systemd/system/suricata.service.d
 cat > /etc/systemd/system/suricata.service.d/override.conf <<EOF
