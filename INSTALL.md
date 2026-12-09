@@ -168,6 +168,33 @@ dispatched through a tiny setuid-free root helper
 (`/usr/local/sbin/pinga53-helper`) whose subcommand set is fixed. Every
 action is audited.
 
+## Hardening the host and TLS
+
+Two operator tools under `security/` harden the box and its TLS. Full guide:
+`security/README.md`. Both are safe to audit first and change nothing until you
+opt in.
+
+TLS, HSTS, CAA, and Certificate Transparency:
+
+```bash
+python3 security/https_hardening.py audit   example.com     # read-only audit
+python3 security/https_hardening.py monitor example.com     # CT watch (cron daily)
+sudo python3 security/https_hardening.py setup example.com --email you@x.com --www --apply
+```
+
+Host firewall, bot/abuse protection, and upload antivirus (installs in dry-run;
+blocks nothing until you set `"dry_run": false`):
+
+```bash
+sudo python3 security/clambot.py install --admin-ip <your-ssh-ip>
+sudo python3 security/clambot.py doctor --fix
+tail -f /var/log/clambot/clambot.jsonl      # watch would_ban / would_throttle, then go live
+```
+
+Allowlist your management IP before going live, and watch memory if you enable
+ClamAV on a small resolver. See `security/README.md` for the full procedure and
+the production-safety notes.
+
 ## Upgrade
 
 ```bash

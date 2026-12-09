@@ -15,6 +15,15 @@ Include what you found, how to reproduce it, and the version
 
 Pinga53 is alpha. Only the latest release gets fixes.
 
+## Host & TLS hardening
+
+Operator hardening tools ship under `security/` (see `security/README.md`):
+`https_hardening.py` (TLS/HSTS/CAA audit, Certificate Transparency monitoring,
+Let's Encrypt setup) and `clambot.py` (nftables ban/throttle ladder, bot and
+honeypot protection, bad-mail-domain scoring, proof-of-work gate, ClamAV upload
+scanning; installs in dry-run and blocks nothing until opted in). Pair them with
+the OS baseline, authenticated time (NTS), DNSSEC, and TPM-sealed host keys.
+
 ## Design notes
 
 - The ScamWall engine runs as an unprivileged `scamwall` user. Only the
