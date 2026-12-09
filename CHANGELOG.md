@@ -11,6 +11,13 @@ pre-1.0 alpha window (minor bumps may carry breaking changes).
 ## [v0.2.0-alpha] — unreleased
 
 ### Added
+- **Host & TLS hardening tools** under `security/`: `https_hardening.py`
+  (TLS/HSTS/CAA audit, Certificate Transparency monitoring, Let's Encrypt
+  setup) and `clambot.py` — the host firewall: an nftables ban/throttle
+  ladder with SSH brute-force, bot/honeypot and bad-mail-domain detection,
+  a proof-of-work gate, and ClamAV upload scanning. Installs in dry-run and
+  blocks nothing until opted in; allowlists the local network so DNS clients
+  are never banned. INSTALL.md and SECURITY.md document both.
 - **Pinga53 dashboard.** A small FastAPI + React + TypeScript app that
   runs on `https://<host>:8053` alongside Pi-hole v6. Pi-hole's own web
   UI stays at `/admin`.
