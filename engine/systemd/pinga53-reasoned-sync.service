@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=Pinga53 reasoned block list sync (verify signed feed, write RPZ zone)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pinga53-reasoned-sync sync
+Nice=15
+ProtectSystem=strict
+ReadWritePaths=/etc/unbound/rpz /var/lib/pinga53/reasoned
+PrivateTmp=true
+NoNewPrivileges=true

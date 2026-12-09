@@ -1,0 +1,10 @@
+{
+  "feed_base": "https://feed.example.org/pinga53/reasoned",
+  "public_key_b64": "PUT-THE-pinga53-local-1-PUBLIC-KEY-FROM-signers.json-HERE",
+  "key_id": "pinga53-local-1",
+  "max_age_hours": 48,
+  "zone_out": "/etc/unbound/rpz/pinga53-reasoned.zone",
+  "zone_origin": "pinga53reasoned.rpz.",
+  "allowlist": "/var/lib/scamwall/allowlist.json",
+  "reload_cmd": "systemctl reload unbound"
+}

@@ -42,3 +42,45 @@ Each entry's reasons combine the consensus evidence ("listed by N independent
 threat feeds: …") with the model's lexical reasoning ("suspicious TLD",
 "brand/keyword impersonation", "high-entropy label", …). That pairing — evidence
 plus machine reasoning — is the Pinga53 difference.
+
+## Subscribing with `pinga53-reasoned-sync`
+
+`scripts/pinga53-reasoned-sync.py` is the consumer: it fetches the feed, verifies
+the ed25519 signature against the pinned Pinga53 key, checks freshness, and writes
+a verified RPZ zone the resolver enforces. It **fails closed** — on any fetch,
+signature, or staleness failure the existing zone is left untouched.
+
+```bash
+sudo apt install -y python3-cryptography
+sudo install -m 0755 scripts/pinga53-reasoned-sync.py /usr/local/sbin/pinga53-reasoned-sync
+
+# config: copy the template, set feed_base and the pinga53-local-1 public_key_b64
+# (copy it from your scamwall signers.json), and the reload command
+sudo install -m 0644 engine/config/reasoned-sync.example.json /etc/pinga53/reasoned-sync.json
+sudoedit /etc/pinga53/reasoned-sync.json
+
+pinga53-reasoned-sync verify      # fetch + verify only, writes nothing
+sudo pinga53-reasoned-sync sync   # verify + write the RPZ zone
+```
+
+Load the zone in Unbound (once), then let the timer keep it fresh:
+
+```
+# /etc/unbound/unbound.conf.d/pinga53-reasoned.conf
+rpz:
+    name: "pinga53reasoned.rpz"
+    zonefile: "/etc/unbound/rpz/pinga53-reasoned.zone"
+    rpz-action-override: nxdomain
+    rpz-log: yes
+    rpz-log-name: "pinga53-reasoned"
+```
+
+```bash
+sudo install -m 0644 engine/systemd/pinga53-reasoned-sync.service /etc/systemd/system/
+sudo install -m 0644 engine/systemd/pinga53-reasoned-sync.timer   /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now pinga53-reasoned-sync.timer
+```
+
+The zone honors your local allowlist (`/var/lib/scamwall/allowlist.json`): an
+allowlisted domain is never written. Every entry on the list is one Pinga53's
+system reasoning decided — the signature proves it came from Pinga53 unaltered.
