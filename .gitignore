@@ -24,3 +24,10 @@ __pycache__/
 node_modules/
 
 _deploy/
+
+# Modeling engine stays on the lab box ("here"), never in public releases.
+engine/intel/
+engine/scripts/scamwall-intel-scan
+engine/systemd/pinga53-intel-scan.service
+engine/systemd/pinga53-intel-scan.timer
+dashboard/deploy/provision-intel.sh
