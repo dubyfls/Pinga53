@@ -27,7 +27,7 @@ type IDS = {
 };
 type Client = { ip: string; count: number };
 type ActItem = { domain: string; count: number; clients: Client[]; client_count: number; last_seen: number; msg?: string };
-type RevItem = { domain: string; parent: string; count: number; clients: Client[]; client_count: number; msg?: string; entropy?: number; len?: number; score?: number; verdict?: string; origin?: string; prob?: number };
+type RevItem = { domain: string; parent: string; count: number; clients: Client[]; client_count: number; msg?: string; entropy?: number; len?: number; score?: number; verdict?: string; origin?: string; prob?: number; reasons?: string[] };
 type Activity = { items: ActItem[]; total: number; window_h?: number; waiting?: boolean; error?: string };
 type Review = { items: RevItem[]; parents: any[]; total: number; retain_d?: number; suppressed_parents?: number; monitor_min?: number; ids_total?: number; intel_total?: number; waiting?: boolean; error?: string };
 type Intel = { oof_roc_auc?: number; auto_blocked?: { domain: string; prob: number }[]; trained_at?: number; model_threshold?: number; total?: number; n_pos?: number; n_neg?: number };
@@ -164,7 +164,7 @@ export default function Ids() {
               <tr key={i}>
                 <td style={{ whiteSpace: "nowrap" }}><span className={"tag " + verdCls(v.verdict)} title={v.verdict}>{v.score ?? "—"}</span> <span className={"tag " + (v.origin === "intel" ? "accent" : "info")} style={{ fontSize: 9, marginLeft: 4 }} title={v.origin === "intel" ? "ScamWall intelligence model" : "Suricata behavioural"}>{v.origin === "intel" ? "INTEL" : "IDS"}</span> <span className="dim" style={{ fontSize: 10 }}>{v.verdict}</span></td>
                 <td className="ov-name mono" title={v.domain} style={{ maxWidth: 260 }}>{mid(v.domain, 46)}</td>
-                <td className="dim" style={{ fontSize: 11, maxWidth: 200 }} title={v.msg}>{v.msg}</td>
+                <td className="dim" style={{ fontSize: 11, maxWidth: 260 }} title={v.reasons && v.reasons.length ? v.reasons.join("; ") : v.msg}>{v.reasons && v.reasons.length ? v.reasons.join(" · ") : v.msg}</td>
                 <td className="ov-num mono">{v.entropy?.toFixed(2) ?? "—"}</td>
                 <td className="ov-num mono">{v.len ?? "—"}</td>
                 <td>{v.clients.slice(0, 3).map((c, j) => (<span key={j} className="tag info" style={{ marginRight: 4, fontSize: 11 }}>{c.ip}</span>))}{v.client_count > 3 && <span className="dim" style={{ fontSize: 11 }}>+{v.client_count - 3}</span>}</td>
