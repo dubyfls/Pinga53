@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=Pinga53 ScamWall intelligence scan (score the live DNS query stream)
+After=pihole-FTL.service
+Wants=pihole-FTL.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/pinga53/intel/venv/bin/python /usr/local/sbin/scamwall-intel-scan
+Nice=15
+CPUWeight=15
+IOWeight=15
+MemoryMax=900M
+ProtectSystem=strict
+ReadWritePaths=/var/lib/pinga53/ids /etc/pihole
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

@@ -27,9 +27,10 @@ type IDS = {
 };
 type Client = { ip: string; count: number };
 type ActItem = { domain: string; count: number; clients: Client[]; client_count: number; last_seen: number; msg?: string };
-type RevItem = { domain: string; parent: string; count: number; clients: Client[]; client_count: number; msg?: string; entropy?: number; len?: number; score?: number; verdict?: string };
+type RevItem = { domain: string; parent: string; count: number; clients: Client[]; client_count: number; msg?: string; entropy?: number; len?: number; score?: number; verdict?: string; origin?: string; prob?: number };
 type Activity = { items: ActItem[]; total: number; window_h?: number; waiting?: boolean; error?: string };
-type Review = { items: RevItem[]; parents: any[]; total: number; retain_d?: number; suppressed_parents?: number; monitor_min?: number; waiting?: boolean; error?: string };
+type Review = { items: RevItem[]; parents: any[]; total: number; retain_d?: number; suppressed_parents?: number; monitor_min?: number; ids_total?: number; intel_total?: number; waiting?: boolean; error?: string };
+type Intel = { oof_roc_auc?: number; auto_blocked?: { domain: string; prob: number }[]; trained_at?: number; model_threshold?: number; total?: number; n_pos?: number; n_neg?: number };
 
 const fmt = (n: number) => (n ?? 0).toLocaleString();
 const hhmmss = (t?: string) => t ? new Date(t).toISOString().slice(11, 19) : "—";
@@ -42,6 +43,7 @@ export default function Ids() {
   const [d, setD] = useState<IDS | null>(null);
   const [act, setAct] = useState<Activity | null>(null);
   const [rev, setRev] = useState<Review | null>(null);
+  const [intel, setIntel] = useState<Intel | null>(null);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState("");
@@ -50,6 +52,7 @@ export default function Ids() {
   function loadFeeds() {
     api<Activity>("/api/net/ids/activity").then(setAct).catch(() => {});
     api<Review>("/api/net/ids/review").then(setRev).catch(() => {});
+    api<Intel>("/api/net/ids/intel").then(setIntel).catch(() => {});
   }
   useEffect(() => {
     const load = () => {
@@ -150,7 +153,7 @@ export default function Ids() {
 
       {/* Review queue — behavioural candidates, human-promoted only */}
       <div className="panel">
-        <div className="panel-title"><span className="ic"><ListChecks size={13} /></span> Review queue — scored tunneling/exfil candidates
+        <div className="panel-title"><span className="ic"><ListChecks size={13} /></span> Review queue — scored candidates (behavioural + intelligence)
           {!!(rev?.suppressed_parents) && <span className="dim" style={{ marginLeft: "auto", fontSize: 11 }}>{rev.suppressed_parents} benign parent(s) suppressed · score ≥ {rev.monitor_min ?? 25} shown</span>}
           <span className="tag warn" style={{ marginLeft: rev?.suppressed_parents ? 10 : "auto" }}>{revItems.length} to review</span>
         </div>
@@ -159,7 +162,7 @@ export default function Ids() {
           <tbody>
             {revItems.map((v, i) => (
               <tr key={i}>
-                <td style={{ whiteSpace: "nowrap" }}><span className={"tag " + verdCls(v.verdict)} title={v.verdict}>{v.score ?? "—"}</span> <span className="dim" style={{ fontSize: 10 }}>{v.verdict}</span></td>
+                <td style={{ whiteSpace: "nowrap" }}><span className={"tag " + verdCls(v.verdict)} title={v.verdict}>{v.score ?? "—"}</span> <span className={"tag " + (v.origin === "intel" ? "accent" : "info")} style={{ fontSize: 9, marginLeft: 4 }} title={v.origin === "intel" ? "ScamWall intelligence model" : "Suricata behavioural"}>{v.origin === "intel" ? "INTEL" : "IDS"}</span> <span className="dim" style={{ fontSize: 10 }}>{v.verdict}</span></td>
                 <td className="ov-name mono" title={v.domain} style={{ maxWidth: 260 }}>{mid(v.domain, 46)}</td>
                 <td className="dim" style={{ fontSize: 11, maxWidth: 200 }} title={v.msg}>{v.msg}</td>
                 <td className="ov-num mono">{v.entropy?.toFixed(2) ?? "—"}</td>
@@ -179,7 +182,7 @@ export default function Ids() {
             {!revItems.length && <tr><td colSpan={7} className="ov-empty">{rev?.waiting ? "Ingest warming up…" : "Nothing awaiting review — no high-score tunneling candidates."}</td></tr>}
           </tbody>
         </table>
-        <div className="ids-ctl-note" style={{ padding: "6px 12px" }}>Blocking adds the exact domain to the resolver's local deny list — reversible, and separate from ScamWall's feed consensus. A local IDS signal is spoofable, so nothing here is blocked automatically.</div>
+        <div className="ids-ctl-note" style={{ padding: "6px 12px" }}>Blocking adds the exact domain to the resolver's local deny list — reversible, and separate from ScamWall's feed consensus. Candidates come from Suricata behaviour (IDS) and the ScamWall intelligence model (INTEL){intel?.oof_roc_auc ? ` · model ROC-AUC ${intel.oof_roc_auc.toFixed(3)}` : ""}{intel?.auto_blocked?.length ? ` · ${intel.auto_blocked.length} auto-blocked (≥${Math.round((1)*100)/100})` : ""}. The model auto-blocks only near-certain, narrowly-queried domains; everything else is a human decision.</div>
       </div>
 
       <div className="panel ids-ctl">

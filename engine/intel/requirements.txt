@@ -1,0 +1,8 @@
+# Pinned so the model pickled off-box loads identically on the resolver.
+numpy==2.2.6
+scipy==1.15.3
+scikit-learn==1.6.1
+pandas==2.3.3
+joblib==1.5.1
+lightgbm==4.6.0
+tldextract

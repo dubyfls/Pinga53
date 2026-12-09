@@ -338,9 +338,32 @@ def build_soc_router(cfg, current_user) -> APIRouter:
         """Blocked domains being queried on the network now, with client attribution."""
         return await asyncio.to_thread(_read_ids_file, "activity.json")
 
+    def _merged_review():
+        """Unified review queue: Suricata behavioural candidates (origin=ids) +
+        ScamWall intelligence-model candidates (origin=intel), ranked by score."""
+        rev = _read_ids_file("review.json"); intel = _read_ids_file("intel.json")
+        items = []
+        for it in rev.get("items", []):
+            it.setdefault("origin", "ids"); items.append(it)
+        for it in intel.get("items", []):
+            it.setdefault("origin", "intel"); items.append(it)
+        items.sort(key=lambda x: (x.get("score", 0), x.get("last_seen", 0)), reverse=True)
+        return {"items": items, "total": len(items),
+                "ids_total": rev.get("total", 0), "intel_total": intel.get("total", 0),
+                "suppressed_parents": rev.get("suppressed_parents", 0),
+                "monitor_min": rev.get("monitor_min"),
+                "waiting": rev.get("waiting") and intel.get("waiting")}
+
     @r.get("/api/net/ids/review")
     async def ids_review(_: str = Depends(current_user)):
-        """Behavioural candidates no feed knows: human reviews, never auto-blocked."""
-        return await asyncio.to_thread(_read_ids_file, "review.json")
+        """Scored candidates from both lanes (behavioural + intelligence model)."""
+        return await asyncio.to_thread(_merged_review)
+
+    @r.get("/api/net/ids/intel")
+    async def ids_intel(_: str = Depends(current_user)):
+        """Intelligence-model status: training metadata, threshold, auto-blocks."""
+        d = _read_ids_file("intel.json")
+        return {k: d.get(k) for k in ("updated", "model_threshold", "auto_block_prob",
+                "trained_at", "n_pos", "n_neg", "oof_roc_auc", "auto_blocked", "total")}
 
     return r
