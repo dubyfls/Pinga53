@@ -366,4 +366,110 @@ def build_soc_router(cfg, current_user) -> APIRouter:
         return {k: d.get(k) for k in ("updated", "model_threshold", "auto_block_prob",
                 "trained_at", "n_pos", "n_neg", "oof_roc_auc", "auto_blocked", "total")}
 
+    # ---- ClamBot host firewall ------------------------------------------
+    import subprocess as _sp
+    fw_snap = getattr(cfg, "firewall_snapshot", "/run/pinga53/firewall.json")
+
+    def _clam_sets(names):
+        out = {n: [] for n in names}
+        try:
+            d = json.load(open(fw_snap))
+            for o in d.get("nftables", []):
+                st = o.get("set")
+                if not st or st.get("table") != "clambot":
+                    continue
+                if st.get("name") in out:
+                    for e in (st.get("elem") or []):
+                        if isinstance(e, dict) and "elem" in e:
+                            out[st["name"]].append({"ip": e["elem"].get("val"),
+                                                     "expires": e["elem"].get("expires")})
+                        elif isinstance(e, str):
+                            out[st["name"]].append({"ip": e, "expires": None})
+        except Exception:
+            pass
+        return out
+
+    def _clambot():
+        o = {"available": False, "service": "inactive", "mode": "unknown",
+             "counts": {"bans": 0, "throttles": 0, "allow": 0, "tracked": 0},
+             "bans": [], "recent": []}
+        try:
+            o["service"] = _sp.run(["systemctl", "is-active", "clambot"],
+                                   capture_output=True, text=True, timeout=5).stdout.strip()
+        except Exception:
+            pass
+        try:
+            o["mode"] = "dry-run" if json.load(open("/etc/clambot.json")).get("dry_run") else "enforcing"
+        except Exception:
+            pass
+        try:
+            st = json.load(open("/var/lib/clambot/state.json"))
+            o["counts"]["tracked"] = len(st.get("strikes", {}))
+        except Exception:
+            pass
+        sets = _clam_sets(["bans4", "bans6", "thr4", "thr6", "allow4", "allow6"])
+        bans = sets["bans4"] + sets["bans6"]
+        o["counts"]["bans"] = len(bans)
+        o["counts"]["throttles"] = len(sets["thr4"]) + len(sets["thr6"])
+        o["counts"]["allow"] = len(sets["allow4"]) + len(sets["allow6"])
+        o["bans"] = bans[:200]
+        try:
+            fp = "/var/log/clambot/clambot.jsonl"
+            with open(fp) as f:
+                sz = os.path.getsize(fp)
+                if sz > 200_000:
+                    f.seek(sz - 200_000)
+                lines = f.read().splitlines()
+            rec = []
+            for ln in lines:
+                try:
+                    e = json.loads(ln)
+                except Exception:
+                    continue
+                if e.get("action") in ("ban", "throttle", "unban", "would_ban", "would_throttle"):
+                    rec.append({"action": e.get("action"), "key": e.get("key"),
+                                "why": e.get("why"), "seconds": e.get("seconds"), "ts": e.get("ts")})
+            o["recent"] = rec[-80:][::-1]
+        except Exception:
+            pass
+        o["available"] = o["service"] == "active"
+        return o
+
+    @r.get("/api/net/clambot")
+    async def clambot(_: str = Depends(current_user)):
+        return await asyncio.to_thread(_clambot)
+
+    # ---- NTP (chrony) status --------------------------------------------
+    def _chronyc(*a):
+        try:
+            return _sp.run(["chronyc", "-n", *a], capture_output=True, text=True, timeout=6).stdout
+        except Exception:
+            return ""
+
+    def _ntp():
+        o = {"available": False, "synced": False, "tracking": {}, "sources": []}
+        t = _chronyc("tracking")
+        if t:
+            o["available"] = True
+            for line in t.splitlines():
+                if ":" not in line:
+                    continue
+                k, _, v = line.partition(":")
+                o["tracking"][k.strip()] = v.strip()
+            o["synced"] = "normal" in o["tracking"].get("Leap status", "").lower()
+        for line in _chronyc("sources").splitlines():
+            line = line.rstrip()
+            if not line or line.startswith("210") or line[:2] in ("MS", "=="):
+                continue
+            p = line.split()
+            if len(p) >= 7 and p[0] and p[0][0] in "^=#":
+                o["sources"].append({"mode": p[0][0], "state": p[0][1:2], "name": p[1],
+                                     "stratum": p[2], "poll": p[3], "reach": p[4],
+                                     "last_rx": p[5], "offset": " ".join(p[6:])})
+        return o
+
+    @r.get("/api/net/ntp")
+    async def ntp(_: str = Depends(current_user)):
+        return await asyncio.to_thread(_ntp)
+
     return r

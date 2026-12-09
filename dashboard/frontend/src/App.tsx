@@ -11,7 +11,8 @@ import ForcePassword from "./pages/ForcePassword";
 import MfaSetup from "./pages/MfaSetup";
 import AccountPage from "./pages/Account";
 import DnsIntel from "./pages/DnsIntel";
-import DnsRecords from "./pages/DnsRecords";
+import NetworkResolution from "./pages/NetworkResolution";
+import ClamBot from "./pages/ClamBot";
 import Ids from "./pages/Ids";
 import QueryLog from "./pages/QueryLog";
 import Blocklists from "./pages/Blocklists";
@@ -68,12 +69,13 @@ export default function App() {
                 onLogout={() => { authStore.logout(); setAuthed(false); }} />
         {view === "overview"   ? <Overview />
           : view === "dns"        ? <DnsIntel />
-          : view === "records"    ? <DnsRecords />
+          : view === "records"    ? <NetworkResolution />
           : view === "querylog"   ? <QueryLog />
           : view === "blocklists" ? <Blocklists />
           : view === "clients"    ? <Clients />
           : view === "scamwall"   ? <ScamWall />
           : view === "firewall"   ? <Firewall />
+          : view === "clambot"    ? <ClamBot />
           : view === "threats"    ? <Threats />
           : view === "zones"      ? <Zones />
           : view === "devices"    ? <Devices />

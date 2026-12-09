@@ -11,7 +11,7 @@ import {
 
 export type View =
   | "overview" | "dns" | "records" | "querylog" | "blocklists" | "clients"
-  | "scamwall" | "firewall" | "threats" | "ids" | "vpn" | "zones" | "devices"
+  | "scamwall" | "firewall" | "clambot" | "threats" | "ids" | "vpn" | "zones" | "devices"
   | "audit" | "settings" | "account";
 
 const NAV: { sec: string; items: { id: View; label: string; icon: any }[] }[] = [
@@ -20,7 +20,7 @@ const NAV: { sec: string; items: { id: View; label: string; icon: any }[] }[] = 
   ]},
   { sec: "DNS", items: [
     { id: "dns",        label: "DNS Intelligence", icon: Globe },
-    { id: "records",    label: "DNS Records",      icon: Network },
+    { id: "records",    label: "Network Resolution", icon: Network },
     { id: "querylog",   label: "Query Log",        icon: ListTree },
     { id: "blocklists", label: "Blocklists",       icon: ShieldBan },
     { id: "clients",    label: "Clients",          icon: Users },
@@ -28,6 +28,7 @@ const NAV: { sec: string; items: { id: View; label: string; icon: any }[] }[] = 
   { sec: "Security", items: [
     { id: "scamwall",   label: "ScamWall",         icon: ShieldAlert },
     { id: "firewall",   label: "Firewall",         icon: Flame },
+    { id: "clambot",    label: "ClamBot",          icon: ShieldBan },
     { id: "threats",    label: "Threats",          icon: Radar },
     { id: "ids",        label: "IDS / IPS",        icon: Radar },
     { id: "vpn",        label: "VPN",              icon: Lock },

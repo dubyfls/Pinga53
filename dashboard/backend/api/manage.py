@@ -322,4 +322,54 @@ def build_manage_router(cfg, current_user, pi_client, audit) -> APIRouter:
         _audit("ids.dismiss", who, {"parent": parent})
         return {"ok": True, "parent": parent}
 
+    # ---- Full DNS table: forward (A/AAAA) + reverse (PTR) ----------------
+    import subprocess as _sp
+
+    def _rev(ip):
+        try:
+            out = _sp.run(["dig", "+short", "-x", ip, "@127.0.0.1"],
+                          capture_output=True, text=True, timeout=4).stdout.strip()
+            return out.splitlines()[0].rstrip(".") if out else ""
+        except Exception:
+            return ""
+
+    def _dnstable():
+        try:
+            hosts = pi_client.list_hosts()
+        except Exception:
+            hosts = []
+        rows = []
+        for line in hosts:
+            parts = str(line).split()
+            if not parts:
+                continue
+            ip = parts[0]
+            for name in parts[1:]:
+                rows.append({"name": name, "ip": ip,
+                             "type": "AAAA" if ":" in ip else "A",
+                             "reverse": _rev(ip), "raw": line})
+        return {"records": rows}
+
+    @r.get("/dnstable")
+    async def dnstable(_: str = Depends(current_user)):
+        return await _call(_dnstable)
+
+    # ---- ClamBot firewall: release a ban (admin) ------------------------
+    class ClamUnbanReq(BaseModel):
+        ip: str
+
+    @r.post("/clambot/unban")
+    async def clambot_unban(body: ClamUnbanReq, who: str = Depends(current_user)):
+        _admin(who)
+        try:
+            ip = str(ipaddress.ip_address(body.ip.strip()))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="invalid IP")
+        res = await _call(submit_action, _spool, "clambot-unban", ip, 20.0)
+        if not res.get("ok") and not res.get("queued"):
+            _audit("clambot.unban", who, {"ip": ip, "error": res.get("error")}, ok=False)
+            raise HTTPException(status_code=502, detail=res.get("error") or "unban failed")
+        _audit("clambot.unban", who, {"ip": ip})
+        return {"ok": True, "ip": ip}
+
     return r

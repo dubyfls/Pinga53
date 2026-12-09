@@ -23,8 +23,8 @@ HELPER = os.environ.get("PINGA53_HELPER_BIN", "/usr/local/sbin/pinga53-helper")
 ALLOWED = {"stop-on", "stop-off", "mode-shadow", "mode-enforce",
            "protect-add", "protect-remove", "run-now",
            "ids-reload", "ids-dataset", "ids-restart",
-           "ids-resolve", "ids-dismiss"}
-NEEDS_HOST = {"protect-add", "protect-remove", "ids-resolve", "ids-dismiss"}
+           "ids-resolve", "ids-dismiss", "clambot-unban"}
+NEEDS_HOST = {"protect-add", "protect-remove", "ids-resolve", "ids-dismiss", "clambot-unban"}
 HOST_RE = re.compile(
     r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
 STALE_S = 300

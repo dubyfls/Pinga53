@@ -203,6 +203,12 @@ cmd_ids_dismiss() {  # silence a benign parent; drop its candidates from review
   echo "ids-dismiss: $1 added to IDS allow-list; removed $n review entr(y/ies)"
 }
 
+cmd_clambot_unban() {  # release a ClamBot ban (IP)
+  validate_host "$1"
+  [ -x /opt/clambot/clambot.py ] || die "clambot not installed"
+  python3 /opt/clambot/clambot.py unban "$1"
+}
+
 sub=${1:-}
 shift || true
 case "$sub" in
@@ -219,9 +225,10 @@ case "$sub" in
   ids-restart)     [ $# -eq 0 ] || bad "ids-restart takes no arguments";   cmd_ids_restart ;;
   ids-resolve)     [ $# -eq 1 ] || bad "ids-resolve DOMAIN";               cmd_ids_resolve "$1" ;;
   ids-dismiss)     [ $# -eq 1 ] || bad "ids-dismiss PARENT";               cmd_ids_dismiss "$1" ;;
+  clambot-unban)   [ $# -eq 1 ] || bad "clambot-unban IP";                  cmd_clambot_unban "$1" ;;
   "" )
     printf 'usage: pinga53-helper <subcommand> [arg]\n' >&2
-    printf 'subcommands: stop-on stop-off mode-shadow mode-enforce protect-add protect-remove run-now fw-status ids-reload ids-dataset ids-restart ids-resolve ids-dismiss\n' >&2
+    printf 'subcommands: stop-on stop-off mode-shadow mode-enforce protect-add protect-remove run-now fw-status ids-reload ids-dataset ids-restart ids-resolve ids-dismiss clambot-unban\n' >&2
     exit 2 ;;
   *)
     nope "unknown subcommand: $sub" ;;
